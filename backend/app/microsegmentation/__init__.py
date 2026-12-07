@@ -1,7 +1,7 @@
 """
-Member 2 — Network Security & Micro-Segmentation Package.
-Provides Linux nftables enforcement, dynamic inter-zone allowlisting,
-default-deny packet inspection, and Member 1 PDP integration.
+Network Security & Software-Defined Micro-Segmentation Enforcement Package.
+Provides Linux nftables kernel integration, dynamic inter-zone allowlisting,
+default-deny packet inspection, and Policy Decision Point (PDP) synchronization.
 """
 from .nftables_driver import NftablesEnforcer, nft_enforcer
 from .allowlist import AllowlistManager, allowlist_manager

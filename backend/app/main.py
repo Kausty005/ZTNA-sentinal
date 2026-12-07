@@ -1,6 +1,6 @@
 """
 Zero Trust Network Access (ZTNA) Controller & Policy Enforcement Gateway.
-Enterprise Prototype for CDAC Sem 5 Cybersecurity Project.
+Enterprise Control Plane for Continuous Authentication, ABAC Policy, and Micro-Segmentation.
 """
 from typing import Dict, Any, List, Optional
 import sys
@@ -376,8 +376,8 @@ async def evaluate_access_request(
         source_zone=req.source_zone or "USER_CORPORATE"
     )
 
-    # 3. Member 2 Network Enforcement Integration (Sync Member 1 PDP Decision -> nftables PEP)
-    enforcement = MicroSegmentationGateway.enforce_member1_decision(
+    # 3. Network Enforcement Integration (Sync PDP Decision -> nftables PEP)
+    enforcement = MicroSegmentationGateway.enforce_pdp_decision(
         pdp_decision=pdp_decision,
         source_zone=req.source_zone or "USER_CORPORATE",
         source_ip=req.source_ip or "10.0.2.45",
@@ -417,7 +417,7 @@ async def evaluate_access_request(
         "policy_id": pdp_decision["policy_id"]
     }
 
-# ----------------- Micro-segmentation & Network Endpoints (Member 2) ----------------- #
+# ----------------- Micro-segmentation & Network Enforcement Endpoints ----------------- #
 @app.get("/api/network/zones")
 def get_zones():
     return MicroSegmentationGateway.get_zone_topology()
@@ -600,7 +600,7 @@ async def dispatch_wire_transfer(
     if session_status in ["STEP_UP_REQUIRED", "QUARANTINED", "REVOKED"]:
         verdict = "STEP_UP_MFA" if session_status == "STEP_UP_REQUIRED" else "DENY"
         reason = f"Access blocked by ZTNA: Session status is {session_status}. Step-Up verification required."
-        enf = MicroSegmentationGateway.enforce_member1_decision(
+        enf = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision={"decision": verdict, "target_zone": "FINANCE_ZONE", "policy_id": "POL-005", "reason": reason},
             source_zone="USER_CORPORATE",
             source_ip=src_ip,
@@ -629,7 +629,7 @@ async def dispatch_wire_transfer(
     # 2. Check dynamic continuous trust score requirement (Policy POL-005: min_trust 88)
     if current_trust < 88.0:
         reason = f"Access blocked by ZTNA: Dynamic trust score ({current_trust}/100) is below required policy threshold (88/100)."
-        enf = MicroSegmentationGateway.enforce_member1_decision(
+        enf = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision={"decision": "DENY", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005", "reason": reason},
             source_zone="USER_CORPORATE",
             source_ip=src_ip,
@@ -656,7 +656,7 @@ async def dispatch_wire_transfer(
         raise HTTPException(status_code=403, detail=reason)
 
     # 3. Capital disbursement allowed
-    enf = MicroSegmentationGateway.enforce_member1_decision(
+    enf = MicroSegmentationGateway.enforce_pdp_decision(
         pdp_decision={"decision": "ALLOW", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005"},
         source_zone="USER_CORPORATE",
         source_ip=src_ip,
@@ -750,6 +750,17 @@ def get_telemetry_metrics():
         "avg_trust_score": avg_trust,
         "active_alerts_count": len(siem_detector.alerts),
         "quarantined_count": len(siem_detector.quarantined_ips) + len(siem_detector.quarantined_devices)
+    }
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "ztna-controller",
+        "version": "2.0.0",
+        "pdp_engine": "ACTIVE",
+        "nftables_mode": nft_enforcer.mode,
+        "zones_configured": len(NETWORK_ZONES)
     }
 
 @app.get("/api/telemetry/stats")

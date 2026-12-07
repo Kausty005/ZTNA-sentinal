@@ -886,7 +886,7 @@ function SocOverview({ setActiveTab }) {
   );
 }
 
-// Tab 2: Micro-segmentation Topology, nftables & Lateral Movement Workbench (Member 2)
+// Tab 2: Micro-Segmentation Topology, Linux nftables & Lateral Movement Workbench
 function TopologyMap() {
   const { trafficFlows, nftablesStatus, allowlistRules, zoneMatrix, clearQuarantine, refreshData } = useZtna();
   const [sourceZone, setSourceZone] = useState('USER_CORPORATE');
@@ -1130,7 +1130,7 @@ function TopologyMap() {
 
   return (
     <div style={{ padding: '20px 24px' }}>
-      {/* Member 2 Telemetry Strip */}
+      {/* Micro-Segmentation Enforcement Telemetry Strip */}
       <div className="kpi-grid" style={{ marginBottom: '18px' }}>
         <div className="glass-card kpi-card">
           <div>
@@ -1149,7 +1149,7 @@ function TopologyMap() {
           <div>
             <div className="kpi-label">Permitted Flows</div>
             <div className="kpi-value" style={{ color: '#34d399' }}>{counters.allow_packets}</div>
-            <div className="kpi-subtext">{counters.pdp_lease_packets} via Member 1 PDP leases</div>
+            <div className="kpi-subtext">{counters.pdp_lease_packets} via PDP ephemeral leases</div>
           </div>
           <div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.12)', color: '#38bdf8' }}>
             <Activity size={18} />
@@ -1173,7 +1173,7 @@ function TopologyMap() {
             <div className="kpi-value" style={{ color: '#818cf8' }}>
               {allowlistRules.filter(r => r.enabled).length} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>rules</span>
             </div>
-            <div className="kpi-subtext">{(nftablesStatus?.active_leases || []).length} live Member 1 leases</div>
+            <div className="kpi-subtext">{(nftablesStatus?.active_leases || []).length} live PDP leases</div>
           </div>
           <div className="kpi-icon" style={{ background: 'rgba(139, 92, 246, 0.12)', color: '#a78bfa' }}>
             <Key size={18} />
@@ -1186,7 +1186,7 @@ function TopologyMap() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <span style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-cyan)', letterSpacing: '0.06em' }}>
-              Member 2 • Software-Defined 5-Zone Isolation Topology
+              Software-Defined 5-Zone Isolation Topology
             </span>
             <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '2px' }}>
               Click any zone to select Source/Target. Transmit a packet below to watch live nftables PEP inspection.
@@ -1410,7 +1410,7 @@ function TopologyMap() {
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
                   {packetAnim?.phase === 'blocked'
                     ? 'LATERAL TRAVERSAL INTERCEPTED • Packet dropped by Default-Deny policy'
-                    : 'Inspects all East-West & North-South flows • Integrates Member 1 PDP Trust Leases'}
+                    : 'Inspects all East-West & North-South flows • Enforces Dynamic PDP Trust Leases'}
                 </div>
               </div>
             </div>
@@ -1421,13 +1421,13 @@ function TopologyMap() {
         </div>
       </div>
 
-      {/* Member 2 Workbench Sub-Tabs */}
+      {/* Micro-Segmentation Workbench Sub-Tabs */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
         <div className="filter-tabs" style={{ padding: '4px', gap: '4px' }}>
           {[
             { id: 'inspector', label: '1. Packet Injector & Flow Logs' },
             { id: 'matrix', label: '2. 5x5 Zone Matrix & Allowlists' },
-            { id: 'nftables', label: '3. Linux nftables & Member 1 Leases' },
+            { id: 'nftables', label: '3. Linux nftables & PDP Leases' },
             { id: 'tests', label: '4. Lateral Movement Test Suite' }
           ].map(tab => (
             <button
@@ -1525,7 +1525,7 @@ function TopologyMap() {
                   onChange={e => setAttachToken(e.target.checked)}
                 />
                 <label htmlFor="tokenToggle" style={{ fontSize: '0.78rem', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 600 }}>
-                  Attach Member 1 ZTNA Token
+                  Attach Validated ZTNA Token
                 </label>
               </div>
               {attachToken && (
@@ -1817,14 +1817,14 @@ function TopologyMap() {
         </div>
       )}
 
-      {/* SUB-TAB 3: Linux nftables Live Ruleset & Member 1 Dynamic Leases */}
+      {/* SUB-TAB 3: Linux nftables Live Ruleset & Dynamic PDP Leases */}
       {subTab === 'nftables' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: '18px' }} className="tab-animate">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div className="glass-card">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                 <h4 style={{ fontSize: '0.92rem', fontWeight: 700, color: '#fff' }}>
-                  Member 1 PDP → Member 2 Ephemeral Leases
+                  Policy Decision Point (PDP) → Ephemeral Leases
                 </h4>
                 <span className="badge badge-allow">{(nftablesStatus?.active_leases || []).length} Active</span>
               </div>
@@ -2055,7 +2055,7 @@ function TopologyMap() {
                   checked={newRule.requires_ztna_token}
                   onChange={e => setNewRule({ ...newRule, requires_ztna_token: e.target.checked })}
                 />
-                Require Cryptographic ZTNA Token (Member 1 PDP)
+                Require Cryptographic ZTNA Token (PDP Verified)
               </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="btn-secondary" onClick={() => setShowAllowlistModal(false)}>Cancel</button>
@@ -2377,7 +2377,7 @@ function SimulatorConsole() {
     <div style={{ padding: '24px 28px' }}>
       <div className="glass-card" style={{ marginBottom: '22px', borderLeft: '4px solid #06b6d4' }}>
         <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', marginBottom: '4px' }}>
-          Interactive CDAC Evaluation & Testing Console
+          Zero Trust Security Validation &amp; Attack Simulation Console
         </h3>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
           Click any scenario below to trigger a live Zero Trust evaluation pipeline. 
@@ -3097,7 +3097,7 @@ function DemoBankApp({ onSwitchView }) {
                 Dispatch Transfer
               </button>
             </div>
-            <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '12px' }}>* Transfers require active ZTNA Trust Score &ge; 88, compliant posture, and valid Member 2 nftables lease.</p>
+            <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '12px' }}>* Transfers require active ZTNA Trust Score &ge; 88, compliant posture, and valid nftables lease.</p>
           </div>
         </div>
         
@@ -3107,7 +3107,7 @@ function DemoBankApp({ onSwitchView }) {
             <Flame size={18} /> Live Attack Simulator
           </h3>
           <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '22px', lineHeight: '1.45' }}>
-            Simulate live cyber threats from this endpoint. ZTNA &amp; Member 2 <code style={{ color: '#22d3ee' }}>nftables</code> will intercept and lock down your session immediately.
+            Simulate live cyber threats from this endpoint. ZTNA &amp; Linux <code style={{ color: '#22d3ee' }}>nftables</code> PEP will intercept and lock down your session immediately.
           </p>
           
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

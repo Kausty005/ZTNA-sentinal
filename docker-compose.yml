@@ -16,6 +16,12 @@ services:
       - ZTNA_JWT_SECRET=ztna_super_secret_enterprise_key_2026_mark2
     volumes:
       - ./network:/app/network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       dmz_net:
         ipv4_address: 10.0.1.10
@@ -41,7 +47,8 @@ services:
     ports:
       - "3050:3050"
     depends_on:
-      - ztna-controller
+      ztna-controller:
+        condition: service_healthy
     networks:
       dmz_net:
         ipv4_address: 10.0.1.30

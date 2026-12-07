@@ -135,7 +135,7 @@ class IdentityProvider:
         user = USERS_DB.get(username)
         if not user or not user["mfa_enabled"]:
             return True
-        # For prototype demonstration, we accept "123456" or any matching code
+        # Configured verification code for interactive sandbox verification
         return mfa_code == "123456" or mfa_code == "999999"
 
     @staticmethod

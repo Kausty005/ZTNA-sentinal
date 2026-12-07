@@ -1,7 +1,7 @@
 """
 Software-Defined Micro-Segmentation Gateway and Lateral Movement PEP.
 Enforces default-deny inter-zone isolation, allowlist validation, Linux nftables
-synchronization, traffic logging, and integration with Member 1 PDP decisions.
+synchronization, traffic logging, and Policy Decision Point (PDP) integration.
 """
 from typing import Dict, Any, List, Optional
 import time
@@ -66,11 +66,11 @@ class MicroSegmentationGateway:
             nft_prefix = "[ZTNA-DEFAULT-DENY]"
             reason = f"Default-Deny: Unrecognized network segment ({source_zone} -> {dest_zone})"
 
-        # 3. Check explicit Member 1 PDP negative override (DENY / STEP_UP_MFA / QUARANTINE)
+        # 3. Check explicit PDP negative override (DENY / STEP_UP_MFA / QUARANTINE)
         elif pdp_decision in ("DENY", "STEP_UP_MFA", "QUARANTINE"):
             rule_id = "PDP_DECISION_ENFORCE"
             nft_prefix = "[ZTNA-LATERAL-BLOCK]"
-            reason = f"Network enforcement blocked flow based on Member 1 PDP verdict ({pdp_decision})"
+            reason = f"Network enforcement blocked flow based on PDP verdict ({pdp_decision})"
 
         # 4. Block high-risk lateral movement ports across distinct zones
         elif source_zone != dest_zone and port in RESTRICTED_LATERAL_PORTS:
@@ -82,7 +82,7 @@ class MicroSegmentationGateway:
             )
 
         else:
-            # 5. Check active Member 1 PDP ephemeral lease OR inter-zone allowlist
+            # 5. Check active PDP ephemeral lease OR inter-zone allowlist
             active_lease = nft_enforcer.has_active_lease(source_ip, dest_ip, port, proto)
             matched_rule = allowlist_manager.match_flow(source_zone, dest_zone, port, proto)
 
@@ -130,7 +130,7 @@ class MicroSegmentationGateway:
                         nft_prefix = "[ZTNA-ALLOW] PDP-LEASE:"
                         nft_chain = "forward"
                         reason = (
-                            f"Permitted via Member 1 PDP ephemeral nftables lease ({active_lease['lease_id']}) "
+                            f"Permitted via PDP ephemeral nftables lease ({active_lease['lease_id']}) "
                             f"to {dest_zone}:{port} (Trust={trust_score})"
                         )
                     else:
@@ -182,7 +182,7 @@ class MicroSegmentationGateway:
         return flow_record
 
     @staticmethod
-    def enforce_member1_decision(
+    def enforce_pdp_decision(
         pdp_decision: Dict[str, Any],
         source_zone: str,
         source_ip: str,
@@ -194,8 +194,8 @@ class MicroSegmentationGateway:
         session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Synchronizes Member 1's Policy Decision Point (PDP) verdict with Member 2's
-        Linux nftables enforcement state (dynamic leases & quarantine drop set).
+        Synchronizes the Policy Decision Point (PDP) verdict with the Linux
+        nftables enforcement state (dynamic ephemeral leases & quarantine drop set).
         """
         verdict = pdp_decision.get("decision", "DENY")
         target_zone = pdp_decision.get("target_zone") or "FINANCE_ZONE"
@@ -254,7 +254,7 @@ class MicroSegmentationGateway:
     def run_lateral_movement_suite() -> Dict[str, Any]:
         """
         Automated verification matrix testing default-deny, inter-zone allowlisting,
-        lateral port blocking, quarantine drops, and Member 1 token validation.
+        lateral port blocking, quarantine drops, and PDP token validation.
         """
         test_cases = [
             {
@@ -359,7 +359,7 @@ class MicroSegmentationGateway:
             })
 
         return {
-            "suite": "Member 2 Lateral Movement & Default-Deny Verification",
+            "suite": "Lateral Movement & Default-Deny Verification Suite",
             "timestamp": time.time(),
             "total_tests": len(test_cases),
             "passed": passed,

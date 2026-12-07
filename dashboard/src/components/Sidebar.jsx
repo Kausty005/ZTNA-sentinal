@@ -97,7 +97,7 @@ export default function Sidebar({ activeTab, setActiveTab }) {
           }} />
         </div>
         <div style={{ marginTop: '12px', fontSize: '0.72rem', color: 'var(--text-dim)', textAlign: 'center' }}>
-          CDAC Sem 5 Cybersecurity
+          NIST SP 800-207 ZTA
         </div>
       </div>
     </aside>

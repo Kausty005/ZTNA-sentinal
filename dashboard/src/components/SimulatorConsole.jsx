@@ -81,7 +81,7 @@ export default function SimulatorConsole() {
       {/* Intro Banner */}
       <div className="glass-card" style={{ marginBottom: '22px', borderLeft: '4px solid #06b6d4' }}>
         <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', marginBottom: '4px' }}>
-          Interactive CDAC Evaluation & Testing Console
+          Zero Trust Security Validation &amp; Attack Simulation Console
         </h3>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
           Click any scenario below to trigger a live Zero Trust evaluation pipeline. 

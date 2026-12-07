@@ -1,6 +1,6 @@
 """
-Simulation Engine for Demonstrating Zero Trust Network Access Scenarios.
-Enables one-click live demonstration of core problem statement requirements.
+Zero Trust Threat & Access Scenario Validation Engine.
+Enables automated and interactive verification of core ZTNA security controls.
 """
 from typing import Dict, Any, Callable, Optional
 import time
@@ -146,7 +146,7 @@ class ScenarioSimulator:
             source_zone="USER_CORPORATE"
         )
         
-        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+        enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision=pdp_decision,
             source_zone="USER_CORPORATE",
             source_ip="10.0.2.45",
@@ -224,7 +224,7 @@ class ScenarioSimulator:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
 
-        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+        enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision=pdp_decision,
             source_zone="USER_CORPORATE",
             source_ip="10.0.2.45",
@@ -361,7 +361,7 @@ class ScenarioSimulator:
             update_session_trust(session_id, trust["trust_score"], status="QUARANTINED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
 
-        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+        enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision=pdp_decision,
             source_zone="USER_CORPORATE",
             source_ip="10.0.2.80",
@@ -478,7 +478,7 @@ class ScenarioSimulator:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
 
-        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+        enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision={"decision": "STEP_UP_MFA", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005"},
             source_zone="USER_CORPORATE",
             source_ip="203.0.113.89",

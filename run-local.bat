@@ -2,7 +2,7 @@
 title ZTNA Sentinel Controller & SOC Dashboard
 echo ======================================================================
 echo    ZTNA SENTINEL - Zero Trust Network Access Enterprise Framework
-echo    CDAC Sem 5 Cybersecurity Project - Problem Statement 30
+echo    NIST SP 800-207 Micro-Segmentation & Continuous Verification
 echo ======================================================================
 echo.
 
@@ -33,4 +33,5 @@ echo.
 echo Press any key to run automated test scenarios or close to keep running.
 pause
 python test-scenarios.py
+python test-microsegmentation.py
 pause

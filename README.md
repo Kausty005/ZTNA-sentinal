@@ -1,6 +1,5 @@
-# ZTNA Sentinel — Zero Trust Network Access Framework for Enterprise Cybersecurity
-> **CDAC Sem 5 Cybersecurity Project — Problem Statement No. 30**  
-> Built strictly adhering to the **NIST SP 800-207 Zero Trust Architecture (ZTA)** standard.
+# ZTNA Sentinel — Enterprise Zero Trust Network Access Platform
+> Built strictly adhering to the **NIST SP 800-207 Zero Trust Architecture (ZTA)** standard with **Linux `nftables` Software-Defined Micro-Segmentation**.
 
 ---
 
@@ -63,7 +62,7 @@ Traditional perimeter-based enterprise cybersecurity operates on the flawed assu
 
 ---
 
-## ⚡ Quick Start — Run the Prototype Locally
+## ⚡ Quick Start — Run Locally
 
 ### Dedicated Ports:
 - **SOC Admin Dashboard**: `http://localhost:3050`
@@ -102,11 +101,12 @@ docker compose up -d
 
 ---
 
-## 🧪 Validating the 6 Core Problem Statement Scenarios
+## 🧪 Validating Core Zero Trust & Micro-Segmentation Scenarios
 
-An automated CLI test script validates all requirements end-to-end:
+Automated CLI validation suites verify all Zero Trust and Linux `nftables` micro-segmentation requirements end-to-end:
 ```powershell
 python test-scenarios.py
+python test-microsegmentation.py
 ```
 
 ### The 6 Interactive Demo Scenarios (Available in the Dashboard Simulator):
@@ -159,7 +159,7 @@ python test-scenarios.py
 
 ---
 
-## 📜 Compliance & Academic Alignment
-- **Problem Statement**: No. 30 Zero Trust Network Access Framework for Enterprise Cybersecurity (CDAC Sem 5)
+## 📜 Compliance & Standards Alignment
+- **Architecture**: Enterprise Zero Trust Network Access (ZTNA) & Software-Defined Micro-Segmentation
 - **Standard**: NIST Special Publication 800-207 (Zero Trust Architecture)
-- **Evaluation Readiness**: 100% Pass Rate across all functional requirements.
+- **Firewall Engine**: Linux `nftables` (`inet ztna_filter` Default-Deny) + 5 Isolated Docker Bridge Zones
