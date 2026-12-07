@@ -310,12 +310,79 @@ const ZtnaProvider = ({ children }) => {
 const useZtna = () => useContext(ZtnaContext);
 
 // ==========================================
-// 3. Sub-Components
+// 3. Shared Animation & Visual Helpers
 // ==========================================
+function AnimatedNumber({ value, decimals = 0 }) {
+  const target = Number(value) || 0;
+  const [display, setDisplay] = useState(target);
+  const prevRef = useRef(target);
+
+  useEffect(() => {
+    const startVal = prevRef.current;
+    const endVal = target;
+    if (startVal === endVal) return;
+    const startTime = performance.now();
+    const duration = 480;
+    let rafId = null;
+
+    const tick = (now) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(startVal + (endVal - startVal) * eased);
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        prevRef.current = endVal;
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => { if (rafId) cancelAnimationFrame(rafId); };
+  }, [target]);
+
+  return <span>{decimals > 0 ? display.toFixed(decimals) : Math.round(display)}</span>;
+}
+
+function CircularGauge({ value = 0, max = 100, size = 104, stroke = 8, color = '#22d3ee', label, sublabel }) {
+  const pct = Math.max(0, Math.min(100, (Number(value) / max) * 100));
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (pct / 100) * circ;
+
+  return (
+    <div style={{ position: 'relative', width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(148,163,184,0.14)" strokeWidth={stroke} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          style={{
+            transition: 'stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease',
+            filter: `drop-shadow(0 0 8px ${color}66)`
+          }}
+        />
+      </svg>
+      <div style={{ position: 'absolute', textAlign: 'center' }}>
+        <div className="kpi-value" style={{ fontSize: size * 0.23, color: '#fff', lineHeight: 1 }}>
+          {label !== undefined ? label : Math.round(value)}
+        </div>
+        {sublabel && (
+          <div style={{ fontSize: '0.62rem', color: 'var(--text-dim)', fontWeight: 600, marginTop: '2px' }}>{sublabel}</div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 // Navigation Sidebar
 function Sidebar({ activeTab, setActiveTab }) {
-  const { stats } = useZtna();
+  const { stats, threatAlerts, nftablesStatus } = useZtna();
   const navItems = [
     { id: 'overview', label: 'SOC Live Overview', icon: Activity },
     { id: 'topology', label: 'Micro-Segmentation', icon: Network, badge: stats.blocked_attacks > 0 ? stats.blocked_attacks : null },
@@ -325,15 +392,17 @@ function Sidebar({ activeTab, setActiveTab }) {
     { id: 'reports', label: 'Compliance & Audit', icon: FileText }
   ];
 
+  const elevated = threatAlerts.length > 0 || (nftablesStatus?.quarantined_ips || []).length > 0;
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
         <div className="logo-icon-wrapper">
-          <ShieldCheck size={18} color="var(--accent-cyan)" />
+          <ShieldCheck size={20} color="var(--accent-primary)" />
         </div>
         <div className="logo-text">
           <h1>ZTNA SENTINEL</h1>
-          <p>Zero Trust Controller</p>
+          <p>Zero Trust Platform</p>
         </div>
       </div>
 
@@ -347,16 +416,16 @@ function Sidebar({ activeTab, setActiveTab }) {
               className={`nav-item ${isActive ? 'active' : ''}`}
               onClick={() => setActiveTab(item.id)}
             >
-              <Icon size={16} color={isActive ? 'var(--text-cyan)' : 'var(--text-dim)'} />
+              <Icon size={16} color={isActive ? 'var(--accent-primary)' : 'var(--text-dim)'} />
               <span style={{ flex: 1 }}>{item.label}</span>
               {item.badge && (
                 <span style={{
                   fontSize: '0.66rem',
-                  padding: '1px 6px',
+                  padding: '2px 7px',
                   borderRadius: '9999px',
-                  background: item.id === 'topology' ? 'rgba(244, 63, 94, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                  color: item.id === 'topology' ? '#fb7185' : '#38bdf8',
-                  fontWeight: 600
+                  background: item.id === 'topology' ? 'rgba(244, 63, 94, 0.16)' : 'rgba(34, 211, 238, 0.16)',
+                  color: item.id === 'topology' ? '#fda4af' : 'var(--text-cyan)',
+                  fontWeight: 700
                 }}>
                   {item.badge}
                 </span>
@@ -366,33 +435,66 @@ function Sidebar({ activeTab, setActiveTab }) {
         })}
       </nav>
 
+      {/* Perimeter Threat & Firewall Status Footer */}
       <div style={{
-        padding: '14px 16px',
-        borderTop: '1px solid var(--border-subtle)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between'
+        margin: '0 12px 14px',
+        padding: '13px 14px',
+        borderRadius: 'var(--radius-sm)',
+        background: 'rgba(4, 7, 14, 0.55)',
+        border: '1px solid var(--border-subtle)'
       }}>
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981', display: 'inline-block' }}></span>
-          Controller Operational
-        </span>
-        <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>v2.4 NIST</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '7px' }}>
+          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <AlertTriangle size={12} color={elevated ? '#fbbf24' : '#34d399'} /> Threat Posture
+          </span>
+          <span style={{
+            fontSize: '0.66rem',
+            fontWeight: 700,
+            letterSpacing: '0.04em',
+            color: elevated ? '#fb7185' : '#34d399'
+          }}>
+            {elevated ? 'ELEVATED' : 'NOMINAL'}
+          </span>
+        </div>
+        <div style={{ height: '5px', background: 'rgba(255,255,255,0.06)', borderRadius: '999px', overflow: 'hidden', marginBottom: '10px' }}>
+          <div style={{
+            width: elevated ? '76%' : '22%',
+            height: '100%',
+            borderRadius: '999px',
+            background: elevated ? 'linear-gradient(90deg, #f59e0b, #f43f5e)' : 'linear-gradient(90deg, #10b981, var(--accent-primary))',
+            transition: 'width 0.45s cubic-bezier(0.22, 1, 0.36, 1)'
+          }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span className="live-pulse" style={{ width: '5px', height: '5px' }} />
+            nftables PEP
+          </span>
+          <span className="font-mono">v2.5 NIST</span>
+        </div>
       </div>
     </aside>
   );
 }
 
 // Topbar Header
-function Topbar({ activeTab, onSwitchView }) {
+function Topbar({ activeTab, onSwitchView, theme, setTheme }) {
   const { connected, refreshData } = useZtna();
+  const [syncing, setSyncing] = useState(false);
+
   const titles = {
     overview: 'Security Operations Center (SOC) Live Telemetry',
-    topology: 'Software-Defined Micro-Segmentation Network Topology',
+    topology: 'Software-Defined Micro-Segmentation & nftables Enforcement',
     auth_posture: 'Continuous Authentication & Endpoint Posture Assessment',
     simulator: 'Zero Trust Threat & Access Simulator',
     policies: 'Attribute-Based Access Control (ABAC) Policy Decision Engine',
     reports: 'NIST SP 800-207 Zero Trust Security & Performance Audit'
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    await refreshData();
+    setTimeout(() => setSyncing(false), 600);
   };
 
   return (
@@ -401,53 +503,71 @@ function Topbar({ activeTab, onSwitchView }) {
         <h2 className="page-title">{titles[activeTab] || 'ZTNA Sentinel'}</h2>
         <div className="live-badge">
           <div className="live-pulse" />
-          <span>{connected ? 'LIVE STREAM' : 'POLLING ACTIVE'}</span>
+          <span>{connected ? 'LIVE TELEMETRY' : 'POLLING ACTIVE'}</span>
         </div>
       </div>
 
       <div className="topbar-right">
+        <div className="theme-pill-group" title="Switch Accent Theme">
+          {[
+            { id: 'cyan', color: '#22d3ee', title: 'Obsidian Cyan' },
+            { id: 'emerald', color: '#10b981', title: 'Matrix Emerald' },
+            { id: 'violet', color: '#a78bfa', title: 'Quantum Violet' }
+          ].map(t => (
+            <button
+              key={t.id}
+              title={t.title}
+              className={`theme-dot ${theme === t.id ? 'active' : ''}`}
+              style={{ background: t.color }}
+              onClick={() => setTheme(t.id)}
+            />
+          ))}
+        </div>
+
         <div style={{
           display: 'flex',
           alignItems: 'center',
           gap: '6px',
-          background: 'rgba(255,255,255,0.03)',
-          border: '1px solid var(--border-subtle)',
-          padding: '5px 10px',
+          background: 'rgba(16, 185, 129, 0.07)',
+          border: '1px solid rgba(16, 185, 129, 0.24)',
+          padding: '5px 11px',
           borderRadius: 'var(--radius-sm)',
-          fontSize: '0.76rem',
+          fontSize: '0.74rem',
           color: 'var(--text-muted)'
         }}>
-          <Lock size={12} color="#10b981" />
-          <span>PDP Gateway: <strong style={{ color: '#fff' }}>Enforced</strong></span>
+          <Lock size={12} color="#34d399" />
+          <span>PEP Gateway: <strong style={{ color: '#fff' }}>Enforced</strong></span>
         </div>
 
-        <button className="btn-secondary" onClick={refreshData} title="Refresh Telemetry Snapshot">
-          <RefreshCw size={12} />
+        <button className="btn-secondary" onClick={handleSync} title="Refresh Telemetry Snapshot">
+          <span className={syncing ? 'spin-icon' : ''} style={{ display: 'inline-flex' }}>
+            <RefreshCw size={13} />
+          </span>
           <span>Sync</span>
         </button>
 
-        <button 
-          className="btn-secondary" 
+        <button
+          className="btn-secondary"
           onClick={onSwitchView}
-          style={{ borderColor: 'rgba(56, 189, 248, 0.3)', color: 'var(--text-cyan)' }}
+          style={{ borderColor: 'var(--border-active)', color: 'var(--text-cyan)' }}
           title="Open Corporate Banking Portal"
         >
-          <ExternalLink size={12} />
+          <ExternalLink size={13} />
           <span>Bank Portal</span>
         </button>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '8px', borderLeft: '1px solid var(--border-subtle)' }}>
           <div style={{
-            width: '26px',
-            height: '26px',
+            width: '28px',
+            height: '28px',
             borderRadius: '50%',
-            background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+            background: 'linear-gradient(135deg, var(--accent-secondary), var(--accent-primary))',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            fontWeight: 700,
+            fontWeight: 800,
             fontSize: '0.72rem',
-            color: '#fff'
+            color: '#030712'
           }}>
             SA
           </div>
@@ -460,13 +580,17 @@ function Topbar({ activeTab, onSwitchView }) {
 
 // Tab 1: SOC Live Overview
 function SocOverview({ setActiveTab }) {
-  const { stats, auditLogs, threatAlerts, clearQuarantine, runScenario, scenarioRunning } = useZtna();
+  const { stats, auditLogs, threatAlerts, nftablesStatus, clearQuarantine, runScenario, scenarioRunning } = useZtna();
   const [filterDecision, setFilterDecision] = useState('ALL');
 
   const filteredLogs = auditLogs.filter(log => {
     if (filterDecision === 'ALL') return true;
     return log.decision === filterDecision;
   });
+
+  const totalReqs = Math.max(1, stats.total_requests || 0);
+  const allowPct = stats.total_requests > 0 ? Math.round((stats.allowed_requests / totalReqs) * 100) : 100;
+  const blockPct = stats.total_requests > 0 ? 100 - allowPct : 0;
 
   const getDecisionBadge = (decision) => {
     switch (decision) {
@@ -484,62 +608,90 @@ function SocOverview({ setActiveTab }) {
   };
 
   return (
-    <div style={{ padding: '20px 24px' }}>
+    <div style={{ padding: '22px 26px' }}>
       <div className="kpi-grid">
-        <div className="glass-card kpi-card">
+        <div className="glass-card kpi-card" style={{ animationDelay: '0ms' }}>
           <div>
             <div className="kpi-label">Access Requests</div>
-            <div className="kpi-value">{stats.total_requests}</div>
-            <div className="kpi-subtext">Continuous PDP checks</div>
+            <div className="kpi-value"><AnimatedNumber value={stats.total_requests} /></div>
+            <div className="kpi-subtext" style={{ color: 'var(--text-cyan)' }}>Continuous PDP evaluations</div>
           </div>
-          <div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.08)', color: '#38bdf8' }}>
-            <Activity size={18} />
+          <div className="kpi-icon" style={{ background: 'rgba(34, 211, 238, 0.12)', color: 'var(--accent-primary)' }}>
+            <Activity size={20} />
           </div>
         </div>
 
-        <div className="glass-card kpi-card">
+        <div className="glass-card kpi-card" style={{ animationDelay: '60ms' }}>
           <div>
             <div className="kpi-label">Security Interventions</div>
             <div className="kpi-value" style={{ color: stats.blocked_attacks > 0 ? '#fb7185' : '#fff' }}>
-              {stats.blocked_attacks}
+              <AnimatedNumber value={stats.blocked_attacks} />
             </div>
             <div className="kpi-subtext">Blocked breaches & Step-Up</div>
           </div>
-          <div className="kpi-icon" style={{ background: 'rgba(244, 63, 94, 0.08)', color: '#fb7185' }}>
-            <ShieldAlert size={18} />
+          <div className="kpi-icon" style={{ background: 'rgba(244, 63, 94, 0.12)', color: '#fb7185' }}>
+            <ShieldAlert size={20} />
           </div>
         </div>
 
-        <div className="glass-card kpi-card">
+        <div className="glass-card kpi-card" style={{ animationDelay: '120ms' }}>
           <div>
             <div className="kpi-label">Avg Dynamic Trust</div>
             <div className="kpi-value" style={{ color: stats.avg_trust_score >= 80 ? '#34d399' : stats.avg_trust_score >= 60 ? '#fbbf24' : '#fb7185' }}>
-              {stats.avg_trust_score} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>/ 100</span>
+              <AnimatedNumber value={stats.avg_trust_score} decimals={1} /> <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 500 }}>/ 100</span>
             </div>
             <div className="kpi-subtext">Decays over risk & idle time</div>
           </div>
-          <div className="kpi-icon" style={{ background: 'rgba(59, 130, 246, 0.08)', color: '#3b82f6' }}>
-            <ShieldCheck size={18} />
+          <div className="kpi-icon" style={{ background: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa' }}>
+            <ShieldCheck size={20} />
           </div>
         </div>
 
-        <div className="glass-card kpi-card">
+        <div className="glass-card kpi-card" style={{ animationDelay: '180ms', cursor: 'pointer' }} onClick={() => setActiveTab('topology')}>
           <div>
             <div className="kpi-label">Active Micro-Perimeters</div>
-            <div className="kpi-value">5 <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>Zones</span></div>
-            <div className="kpi-subtext">Isolated security boundaries</div>
+            <div className="kpi-value">5 <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 500 }}>Zones</span></div>
+            <div className="kpi-subtext" style={{ color: '#34d399' }}>
+              {nftablesStatus?.counters?.lateral_block_drops || 0} lateral blocks • Inspect →
+            </div>
           </div>
-          <div className="kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.08)', color: '#10b981' }}>
-            <Cpu size={18} />
+          <div className="kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#34d399' }}>
+            <Cpu size={20} />
           </div>
+        </div>
+      </div>
+
+      {/* Live Enforcement Telemetry Ribbon */}
+      <div className="glass-card" style={{ marginBottom: '18px', padding: '14px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '20px', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 280px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', marginBottom: '6px' }}>
+            <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Zero Trust Decision Ratio (Allow vs Blocked / Step-Up)</span>
+            <span className="font-mono" style={{ color: '#fff' }}>
+              <span style={{ color: '#34d399' }}>{allowPct}% Allow</span> • <span style={{ color: '#fb7185' }}>{blockPct}% Intercepted</span>
+            </span>
+          </div>
+          <div style={{ height: '7px', borderRadius: '999px', background: 'rgba(244, 63, 94, 0.25)', overflow: 'hidden', display: 'flex' }}>
+            <div style={{
+              width: `${allowPct}%`,
+              background: 'linear-gradient(90deg, #10b981, var(--accent-primary))',
+              transition: 'width 0.5s cubic-bezier(0.22, 1, 0.36, 1)'
+            }} />
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <span className="badge badge-allow">NFT Leases: {(nftablesStatus?.active_leases || []).length}</span>
+          <span className="badge badge-deny">NFT Quarantined: {(nftablesStatus?.quarantined_ips || []).length}</span>
+          <button className="btn-secondary" style={{ padding: '5px 10px', fontSize: '0.72rem' }} onClick={() => setActiveTab('topology')}>
+            <Network size={12} /> Open Topology
+          </button>
         </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1.9fr 1.1fr', gap: '18px' }}>
         <div className="glass-card" style={{ padding: '18px 20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
             <div>
-              <h3 style={{ fontSize: '0.94rem', fontWeight: 600, color: '#fff' }}>Continuous Decision Audit Trail</h3>
+              <h3 style={{ fontSize: '0.96rem', fontWeight: 700, color: '#fff' }}>Continuous Decision Audit Trail</h3>
               <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>Policy decision engine evaluations across Identity, Device Posture, and Threat Context</p>
             </div>
             
@@ -577,13 +729,13 @@ function SocOverview({ setActiveTab }) {
               <tbody>
                 {filteredLogs.length === 0 ? (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
-                      No audit events recorded under this filter
+                    <td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
+                      No audit events recorded under this filter — trigger a scenario on the right to see live telemetry.
                     </td>
                   </tr>
                 ) : (
-                  filteredLogs.map(log => (
-                    <tr key={log.id}>
+                  filteredLogs.map((log, idx) => (
+                    <tr key={log.id} className={idx === 0 ? 'row-animate-in' : ''}>
                       <td className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
                         {log.time_str || new Date(log.timestamp * 1000).toLocaleTimeString()}
                       </td>
@@ -596,7 +748,7 @@ function SocOverview({ setActiveTab }) {
                       </td>
                       <td>{getDecisionBadge(log.decision)}</td>
                       <td>
-                        <span style={{
+                        <span className="font-mono" style={{
                           fontWeight: 700,
                           fontSize: '0.78rem',
                           color: log.trust_score >= 80 ? '#34d399' : log.trust_score >= 60 ? '#fbbf24' : '#fb7185'
@@ -604,7 +756,7 @@ function SocOverview({ setActiveTab }) {
                           {log.trust_score}
                         </span>
                       </td>
-                      <td style={{ fontSize: '0.74rem', maxWidth: '240px', lineHeight: '1.3' }}>
+                      <td style={{ fontSize: '0.74rem', maxWidth: '240px', lineHeight: '1.35' }}>
                         {log.reason}
                       </td>
                     </tr>
@@ -619,12 +771,12 @@ function SocOverview({ setActiveTab }) {
           <div className="glass-card">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <TerminalIcon size={15} color="var(--accent-cyan)" />
-                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>Quick Scenario Validation</h4>
+                <TerminalIcon size={15} color="var(--accent-primary)" />
+                <h4 style={{ fontSize: '0.88rem', fontWeight: 700, color: '#fff' }}>Quick Scenario Validation</h4>
               </div>
               <button 
                 onClick={() => setActiveTab('simulator')}
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-cyan)', fontSize: '0.72rem', cursor: 'pointer', fontWeight: 500 }}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-cyan)', fontSize: '0.72rem', cursor: 'pointer', fontWeight: 600 }}
               >
                 Full Console →
               </button>
@@ -634,7 +786,7 @@ function SocOverview({ setActiveTab }) {
                 className="btn-secondary" 
                 onClick={() => runScenario('impossible_travel')}
                 disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
+                style={{ fontSize: '0.74rem', padding: '9px 10px', justifyContent: 'flex-start' }}
               >
                 <Globe size={13} color="#38bdf8" />
                 <span>Impossible Travel</span>
@@ -643,7 +795,7 @@ function SocOverview({ setActiveTab }) {
                 className="btn-secondary" 
                 onClick={() => runScenario('trust_decay')}
                 disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
+                style={{ fontSize: '0.74rem', padding: '9px 10px', justifyContent: 'flex-start' }}
               >
                 <Clock size={13} color="#fbbf24" />
                 <span>Session Decay</span>
@@ -652,7 +804,7 @@ function SocOverview({ setActiveTab }) {
                 className="btn-secondary" 
                 onClick={() => runScenario('lateral_attack')}
                 disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
+                style={{ fontSize: '0.74rem', padding: '9px 10px', justifyContent: 'flex-start' }}
               >
                 <Network size={13} color="#f43f5e" />
                 <span>Lateral Breach</span>
@@ -661,7 +813,7 @@ function SocOverview({ setActiveTab }) {
                 className="btn-secondary" 
                 onClick={() => runScenario('posture_degrade')}
                 disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
+                style={{ fontSize: '0.74rem', padding: '9px 10px', justifyContent: 'flex-start' }}
               >
                 <Laptop size={13} color="#fb7185" />
                 <span>Posture Drop</span>
@@ -673,27 +825,29 @@ function SocOverview({ setActiveTab }) {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <AlertOctagon size={15} color="var(--accent-crimson)" />
-                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>SIEM Threat Telemetry</h4>
+                <h4 style={{ fontSize: '0.88rem', fontWeight: 700, color: '#fff' }}>SIEM Threat Telemetry</h4>
               </div>
-              <span className="badge badge-deny" style={{ fontSize: '0.64rem' }}>{threatAlerts.length} Active</span>
+              <span className={`badge ${threatAlerts.length > 0 ? 'badge-deny' : 'badge-allow'}`} style={{ fontSize: '0.64rem' }}>
+                {threatAlerts.length} Active
+              </span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '310px', overflowY: 'auto' }}>
               {threatAlerts.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
-                  <Check size={20} color="#10b981" style={{ margin: '0 auto 8px', display: 'block' }} />
+                  <Check size={22} color="#10b981" style={{ margin: '0 auto 8px', display: 'block' }} />
                   Zero active threats detected. Micro-perimeters secure.
                 </div>
               ) : (
                 threatAlerts.map(alert => (
-                  <div key={alert.id} style={{
+                  <div key={alert.id} className="row-animate-in" style={{
                     padding: '10px 12px',
                     borderRadius: 'var(--radius-sm)',
-                    background: 'rgba(244, 63, 94, 0.05)',
-                    border: '1px solid rgba(244, 63, 94, 0.2)'
+                    background: 'rgba(244, 63, 94, 0.06)',
+                    border: '1px solid rgba(244, 63, 94, 0.25)'
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#fb7185' }}>
+                      <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#fb7185' }}>
                         {alert.threat_type}
                       </span>
                       <span className="badge badge-deny" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>
@@ -715,7 +869,7 @@ function SocOverview({ setActiveTab }) {
                           color: 'var(--text-cyan)',
                           fontSize: '0.7rem',
                           cursor: 'pointer',
-                          fontWeight: 500
+                          fontWeight: 600
                         }}
                       >
                         Dismiss / Lift
@@ -2058,14 +2212,26 @@ function ContinuousAuthMonitor() {
                 <span className="badge badge-compliant">Hardware Bound</span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px', padding: '12px', background: 'rgba(0,0,0,0.2)', borderRadius: '8px' }}>
-                <div style={{ width: '40px', height: '40px', borderRadius: '8px', background: 'rgba(6, 182, 212, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#06b6d4' }}>
-                  <Laptop size={22} />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', marginBottom: '16px', padding: '14px', background: 'rgba(4,7,14,0.55)', border: '1px solid var(--border-subtle)', borderRadius: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '44px', height: '44px', borderRadius: '10px', background: 'rgba(34, 211, 238, 0.14)', border: '1px solid rgba(34,211,238,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)' }}>
+                    <Laptop size={22} />
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.92rem' }}>{currentSelected.device_id}</div>
+                    <div style={{ fontSize: '0.73rem', color: 'var(--text-dim)' }}>Bound to: <strong style={{ color: '#fff' }}>{currentSelected.username}</strong> ({currentSelected.role})</div>
+                    <div style={{ fontSize: '0.68rem', color: currentSelected.status === 'ACTIVE' ? '#34d399' : '#fbbf24', marginTop: '3px', fontWeight: 600 }}>
+                      Session State: {currentSelected.status}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>{currentSelected.device_id}</div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>Bound to: {currentSelected.username} ({currentSelected.role})</div>
-                </div>
+                <CircularGauge
+                  value={currentSelected.current_trust_score}
+                  size={84}
+                  stroke={7}
+                  color={currentSelected.current_trust_score >= 80 ? '#10b981' : currentSelected.current_trust_score >= 60 ? '#f59e0b' : '#f43f5e'}
+                  sublabel="TRUST"
+                />
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
@@ -2225,13 +2391,14 @@ function SimulatorConsole() {
           return (
             <div 
               key={sc.id} 
-              className="glass-card" 
+              className="glass-card scenario-card" 
               style={{
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
                 padding: '20px',
-                border: '1px solid rgba(255,255,255,0.08)'
+                border: '1px solid rgba(148,163,184,0.12)',
+                borderTop: `3px solid ${sc.color}`
               }}
             >
               <div>
@@ -2584,31 +2751,35 @@ function SecurityReports() {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '18px', marginBottom: '24px' }}>
-        <div className="glass-card" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
-            <Award size={26} />
-          </div>
+        <div className="glass-card kpi-card" style={{ display: 'flex', alignItems: 'center', gap: '18px', justifyContent: 'flex-start' }}>
+          <CircularGauge
+            value={report?.overall_compliance_percentage || 99}
+            size={76}
+            stroke={7}
+            color="#10b981"
+            label={`${report?.overall_compliance_percentage || 99}%`}
+          />
           <div>
             <div className="kpi-label">NIST SP 800-207 Score</div>
-            <div className="kpi-value" style={{ color: '#34d399' }}>{report?.overall_compliance_percentage}%</div>
+            <div className="kpi-value" style={{ color: '#34d399', fontSize: '1.35rem' }}>{report?.overall_rating}</div>
             <div className="kpi-subtext" style={{ color: 'var(--text-emerald)' }}>Level 4 Mature Zero Trust</div>
           </div>
         </div>
 
-        <div className="glass-card" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(6, 182, 212, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#06b6d4' }}>
-            <Zap size={26} />
+        <div className="glass-card kpi-card" style={{ display: 'flex', alignItems: 'center', gap: '16px', justifyContent: 'flex-start' }}>
+          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(34, 211, 238, 0.14)', border: '1px solid rgba(34,211,238,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)' }}>
+            <Zap size={24} />
           </div>
           <div>
             <div className="kpi-label">PDP Evaluation Latency</div>
-            <div className="kpi-value" style={{ color: '#38bdf8' }}>{report?.telemetry_summary?.avg_policy_evaluation_latency_ms} ms</div>
+            <div className="kpi-value" style={{ color: 'var(--text-cyan)' }}>{report?.telemetry_summary?.avg_policy_evaluation_latency_ms} ms</div>
             <div className="kpi-subtext">Sub-2ms continuous decision loop</div>
           </div>
         </div>
 
-        <div className="glass-card" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(139, 92, 246, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8b5cf6' }}>
-            <ShieldCheck size={26} />
+        <div className="glass-card kpi-card" style={{ display: 'flex', alignItems: 'center', gap: '16px', justifyContent: 'flex-start' }}>
+          <div style={{ width: '50px', height: '50px', borderRadius: '12px', background: 'rgba(139, 92, 246, 0.15)', border: '1px solid rgba(139,92,246,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#a78bfa' }}>
+            <ShieldCheck size={24} />
           </div>
           <div>
             <div className="kpi-label">Enforced Perimeters</div>
@@ -2652,9 +2823,14 @@ function SecurityReports() {
                     </span>
                   </td>
                   <td>
-                    <span style={{ fontWeight: 800, color: '#34d399' }}>
-                      {t.score}%
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '100px' }}>
+                      <div style={{ flex: 1, height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div style={{ width: `${t.score}%`, height: '100%', background: 'linear-gradient(90deg, #10b981, var(--accent-primary))', borderRadius: '999px' }} />
+                      </div>
+                      <span className="font-mono" style={{ fontWeight: 700, color: '#34d399', fontSize: '0.76rem' }}>
+                        {t.score}%
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -2754,22 +2930,27 @@ function DemoBankApp({ onSwitchView }) {
 
   if (sessionTerminated) {
     return (
-      <div style={{ height: '100vh', background: '#050810', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '2px solid #ef4444', padding: '40px', borderRadius: '12px', textAlign: 'center', maxWidth: '500px' }}>
-          <AlertOctagon size={48} color="#ef4444" style={{ marginBottom: '20px' }} />
-          <h2 style={{ color: '#ef4444', fontSize: '1.8rem', marginBottom: '10px' }}>SESSION TERMINATED</h2>
-          <p style={{ color: '#fff', fontSize: '1rem', marginBottom: '20px' }}>
-            Zero Trust Network Access (ZTNA) has actively revoked your session.
+      <div style={{ height: '100vh', background: '#04070e', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', backgroundImage: 'radial-gradient(circle at 50% 40%, rgba(244,63,94,0.18), transparent 60%)' }}>
+        <div className="glass-card tab-animate" style={{ background: 'rgba(15, 10, 18, 0.92)', border: '1.5px solid rgba(244, 63, 94, 0.65)', boxShadow: '0 0 50px rgba(244,63,94,0.22)', padding: '40px', borderRadius: '16px', textAlign: 'center', maxWidth: '520px' }}>
+          <div className="float-hero" style={{ width: '68px', height: '68px', borderRadius: '50%', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 18px' }}>
+            <AlertOctagon size={34} color="#fb7185" />
+          </div>
+          <span className="badge badge-quarantine" style={{ marginBottom: '12px' }}>ZTNA ZERO-TRUST LOCKDOWN</span>
+          <h2 style={{ color: '#fb7185', fontSize: '1.85rem', marginBottom: '10px', letterSpacing: '-0.02em' }}>SESSION TERMINATED</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', marginBottom: '20px' }}>
+            Zero Trust Network Access (ZTNA) &amp; Linux <code style={{ color: '#fb7185' }}>nftables</code> PEP actively revoked your session and dropped active leases.
           </p>
-          <div style={{ padding: '15px', background: 'rgba(0,0,0,0.5)', borderRadius: '8px', color: '#fca5a5', fontFamily: 'monospace', fontSize: '0.9rem', marginBottom: '30px' }}>
+          <div className="font-mono" style={{ padding: '14px', background: 'rgba(0,0,0,0.55)', border: '1px solid rgba(244,63,94,0.25)', borderRadius: '10px', color: '#fda4af', fontSize: '0.82rem', marginBottom: '26px', lineHeight: 1.5 }}>
             Reason: {sessionReason}
           </div>
-          <button onClick={() => setSessionTerminated(false)} style={{ padding: '10px 20px', background: 'transparent', border: '1px solid #ef4444', color: '#ef4444', borderRadius: '6px', cursor: 'pointer', marginRight: '10px' }}>
-            Return to Login
-          </button>
-          <button onClick={onSwitchView} style={{ padding: '10px 20px', background: '#06b6d4', border: 'none', color: '#fff', borderRadius: '6px', cursor: 'pointer' }}>
-            View SOC Logs
-          </button>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+            <button className="btn-danger" onClick={() => setSessionTerminated(false)}>
+              Return to Login
+            </button>
+            <button className="btn-primary" onClick={onSwitchView}>
+              Inspect SOC Telemetry →
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -2777,41 +2958,69 @@ function DemoBankApp({ onSwitchView }) {
 
   if (!token) {
     return (
-      <div style={{ height: '100vh', background: '#050810', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ position: 'absolute', top: 20, right: 20 }}>
-          <button onClick={onSwitchView} style={{ padding: '8px 16px', background: 'rgba(6, 182, 212, 0.2)', color: '#06b6d4', border: '1px solid #06b6d4', borderRadius: '6px', cursor: 'pointer' }}>
-            Switch to ZTNA SOC Admin
+      <div style={{
+        position: 'relative',
+        height: '100vh',
+        background: '#04070e',
+        backgroundImage: 'radial-gradient(circle at 30% 20%, rgba(59,130,246,0.16), transparent 50%), radial-gradient(circle at 75% 80%, rgba(34,211,238,0.12), transparent 50%)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '20px'
+      }}>
+        <div style={{ position: 'absolute', top: 20, right: 24 }}>
+          <button className="btn-secondary" onClick={onSwitchView} style={{ borderColor: 'var(--border-active)', color: 'var(--text-cyan)' }}>
+            <Activity size={13} /> Switch to ZTNA SOC Admin
           </button>
         </div>
-        <div className="glass-card" style={{ width: '400px', padding: '40px' }}>
-          <div style={{ textAlign: 'center', marginBottom: '30px' }}>
-            <div style={{ width: '60px', height: '60px', background: 'linear-gradient(135deg, #3b82f6, #06b6d4)', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-              <Database size={32} color="#fff" />
+        <div className="glass-card tab-animate" style={{ width: '430px', padding: '36px 34px', borderColor: 'rgba(59,130,246,0.3)' }}>
+          <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+            <div className="float-hero" style={{ width: '58px', height: '58px', background: 'linear-gradient(135deg, #2563eb, #22d3ee)', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', boxShadow: '0 0 24px rgba(59,130,246,0.35)' }}>
+              <Database size={28} color="#030712" />
             </div>
-            <h2 style={{ color: '#fff', fontSize: '1.5rem', fontWeight: 700 }}>Global Trust Bank</h2>
-            <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem', marginTop: '5px' }}>Corporate Finance Portal (Protected by ZTNA)</p>
+            <h2 style={{ color: '#fff', fontSize: '1.48rem', fontWeight: 700 }}>Global Trust Bank</h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '4px' }}>Corporate Finance Portal • Protected by ZTNA Sentinel</p>
+          </div>
+
+          {/* 1-Click Demo Account Autofill */}
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '6px', fontWeight: 700 }}>Quick Demo Autofill</div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              {[
+                { label: 'Bob (Finance)', u: 'bob_finance', p: 'FinancePass2026!' },
+                { label: 'Alice (Admin)', u: 'alice_admin', p: 'AdminPass2026!' },
+                { label: 'Carol (HR)', u: 'carol_hr', p: 'HRPass2026!' }
+              ].map(acc => (
+                <button
+                  key={acc.u}
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => { setUsername(acc.u); setPassword(acc.p); }}
+                  style={{ flex: 1, justifyContent: 'center', padding: '5px 6px', fontSize: '0.69rem' }}
+                >
+                  {acc.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <form onSubmit={handleLogin}>
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>Username</label>
-              <input type="text" value={username} onChange={e => setUsername(e.target.value)} style={{ width: '100%', padding: '12px', background: '#0a0f18', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }} />
+            <div style={{ marginBottom: '14px' }}>
+              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.76rem', marginBottom: '5px', fontWeight: 600 }}>Username</label>
+              <input type="text" value={username} onChange={e => setUsername(e.target.value)} style={{ width: '100%', padding: '11px 12px', background: '#070b14', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff', fontSize: '0.88rem' }} />
             </div>
-            <div style={{ marginBottom: '24px' }}>
-              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>Password</label>
-              <input type="password" value={password} onChange={e => setPassword(e.target.value)} style={{ width: '100%', padding: '12px', background: '#0a0f18', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }} />
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.76rem', marginBottom: '5px', fontWeight: 600 }}>Password</label>
+              <input type="password" value={password} onChange={e => setPassword(e.target.value)} style={{ width: '100%', padding: '11px 12px', background: '#070b14', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff', fontSize: '0.88rem' }} />
             </div>
-            {loginError && <div style={{ color: '#ef4444', fontSize: '0.8rem', marginBottom: '16px', textAlign: 'center' }}>{loginError}</div>}
-            <button type="submit" style={{ width: '100%', padding: '12px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', fontSize: '1rem' }}>
-              Secure Login
+            {loginError && <div className="badge badge-deny" style={{ width: '100%', justifyContent: 'center', padding: '8px', marginBottom: '14px' }}>{loginError}</div>}
+            <button type="submit" className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '11px', fontSize: '0.92rem' }}>
+              <Lock size={15} /> <span>Authenticate via ZTNA IdP</span>
             </button>
           </form>
           
-          <div style={{ marginTop: '20px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-dim)', lineHeight: '1.7' }}>
-            <strong style={{ color: '#94a3b8' }}>Demo Accounts:</strong><br/>
-            <span style={{ fontFamily: 'monospace' }}>bob_finance</span> / <span style={{ fontFamily: 'monospace' }}>FinancePass2026!</span><br/>
-            <span style={{ fontFamily: 'monospace' }}>alice_admin</span> / <span style={{ fontFamily: 'monospace' }}>AdminPass2026!</span><br/>
-            <span style={{ fontFamily: 'monospace' }}>carol_hr</span> / <span style={{ fontFamily: 'monospace' }}>HRPass2026!</span>
+          <div style={{ marginTop: '18px', textAlign: 'center', fontSize: '0.72rem', color: 'var(--text-dim)', lineHeight: '1.6' }}>
+            Assigned Demo IP: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{clientIp}</span>
           </div>
         </div>
       </div>
@@ -2819,81 +3028,102 @@ function DemoBankApp({ onSwitchView }) {
   }
 
   return (
-    <div style={{ height: '100vh', background: '#f8fafc', display: 'flex', flexDirection: 'column', fontFamily: 'Inter, sans-serif' }}>
-      <header style={{ background: '#1e293b', padding: '15px 30px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Database size={24} color="#38bdf8" />
-          <h1 style={{ color: '#fff', fontSize: '1.2rem', fontWeight: 700, margin: 0 }}>Global Trust Bank</h1>
+    <div style={{ height: '100vh', background: '#04070e', display: 'flex', flexDirection: 'column', color: '#f8fafc' }}>
+      <header className="topbar" style={{ padding: '0 28px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: 'linear-gradient(135deg, #2563eb, #22d3ee)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Database size={18} color="#030712" />
+          </div>
+          <div>
+            <h1 style={{ color: '#fff', fontSize: '1.05rem', fontWeight: 700, margin: 0 }}>Global Trust Bank</h1>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>Corporate Treasury • Finance Micro-Segment (10.0.4.0/24)</div>
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-          <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Protected by ZTNA Sentinel</span>
-          <button onClick={() => setToken(null)} style={{ background: 'transparent', border: '1px solid #475569', color: '#fff', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer' }}>Logout</button>
-          <button onClick={onSwitchView} style={{ background: '#06b6d4', border: 'none', color: '#fff', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}>View SOC Admin</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div className="live-badge">
+            <div className="live-pulse" />
+            <span>ZTNA SESSION MONITORED</span>
+          </div>
+          <button className="btn-secondary" onClick={() => setToken(null)}>Logout</button>
+          <button className="btn-primary" onClick={onSwitchView}>View SOC Admin →</button>
         </div>
       </header>
       
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        <div style={{ flex: 1, padding: '40px', overflowY: 'auto' }}>
-          <h2 style={{ color: '#0f172a', fontSize: '1.8rem', marginBottom: '5px' }}>Welcome back, {username}</h2>
-          <p style={{ color: '#64748b', marginBottom: '30px' }}>Corporate Treasury Dashboard</p>
+        <div style={{ flex: 1, padding: '32px 36px', overflowY: 'auto' }} className="main-content tab-animate">
+          <div style={{ marginBottom: '26px' }}>
+            <h2 style={{ color: '#fff', fontSize: '1.75rem', marginBottom: '4px', fontWeight: 700 }}>Welcome back, {username}</h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>Protected Corporate Treasury Dashboard • Source IP: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{clientIp}</span></p>
+          </div>
           
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px', marginBottom: '40px' }}>
-            <div style={{ background: '#fff', padding: '25px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0' }}>
-              <div style={{ color: '#64748b', fontSize: '0.9rem', marginBottom: '10px' }}>Operating Account</div>
-              <div style={{ color: '#0f172a', fontSize: '2rem', fontWeight: 700 }}>$14,250,000.00</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '18px', marginBottom: '28px' }}>
+            <div className="glass-card kpi-card">
+              <div>
+                <div className="kpi-label">Operating Account</div>
+                <div className="kpi-value" style={{ fontSize: '1.85rem' }}>$14,250,000</div>
+                <div className="kpi-subtext" style={{ color: '#34d399' }}>JPMorgan Chase • Verified</div>
+              </div>
             </div>
-            <div style={{ background: '#fff', padding: '25px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0' }}>
-              <div style={{ color: '#64748b', fontSize: '0.9rem', marginBottom: '10px' }}>Payroll Reserve</div>
-              <div style={{ color: '#0f172a', fontSize: '2rem', fontWeight: 700 }}>$3,500,000.00</div>
+            <div className="glass-card kpi-card">
+              <div>
+                <div className="kpi-label">Payroll Reserve</div>
+                <div className="kpi-value" style={{ fontSize: '1.85rem' }}>$3,500,000</div>
+                <div className="kpi-subtext">Citigroup Escrow</div>
+              </div>
             </div>
-            <div style={{ background: '#fff', padding: '25px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0' }}>
-              <div style={{ color: '#64748b', fontSize: '0.9rem', marginBottom: '10px' }}>Investment Yield</div>
-              <div style={{ color: '#10b981', fontSize: '2rem', fontWeight: 700 }}>+4.2%</div>
+            <div className="glass-card kpi-card">
+              <div>
+                <div className="kpi-label">Treasury Yield</div>
+                <div className="kpi-value" style={{ color: '#34d399', fontSize: '1.85rem' }}>+4.2%</div>
+                <div className="kpi-subtext">Federal Reserve Custody</div>
+              </div>
             </div>
           </div>
           
-          <div style={{ background: '#fff', padding: '25px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0' }}>
-            <h3 style={{ color: '#0f172a', fontSize: '1.2rem', marginBottom: '20px' }}>Initiate Wire Transfer</h3>
-            <div style={{ display: 'flex', gap: '15px', alignItems: 'flex-end' }}>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', color: '#64748b', fontSize: '0.8rem', marginBottom: '6px' }}>Destination</label>
-                <input type="text" defaultValue="Federal Reserve" style={{ width: '100%', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#0f172a' }} />
+          <div className="glass-card" style={{ padding: '24px' }}>
+            <h3 style={{ color: '#fff', fontSize: '1.1rem', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <ShieldCheck size={18} color="#22d3ee" /> Initiate ZTNA-Authorized Wire Transfer
+            </h3>
+            <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: '180px' }}>
+                <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.76rem', marginBottom: '6px' }}>Destination</label>
+                <input type="text" defaultValue="Federal Reserve" style={{ width: '100%', padding: '10px 12px', background: '#070b14', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }} />
               </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ display: 'block', color: '#64748b', fontSize: '0.8rem', marginBottom: '6px' }}>Amount</label>
-                <input type="text" defaultValue="$500,000.00" style={{ width: '100%', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#0f172a' }} />
+              <div style={{ flex: 1, minWidth: '160px' }}>
+                <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.76rem', marginBottom: '6px' }}>Amount</label>
+                <input type="text" defaultValue="$500,000.00" style={{ width: '100%', padding: '10px 12px', background: '#070b14', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff', fontFamily: 'var(--font-mono)' }} />
               </div>
-              <button onClick={handleTransfer} style={{ padding: '10px 25px', background: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', height: '40px' }}>
+              <button className="btn-primary" onClick={handleTransfer} style={{ height: '41px', padding: '0 22px' }}>
                 Dispatch Transfer
               </button>
             </div>
-            <p style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '10px' }}>* Transfers require ZTNA Trust Score &ge; 88.</p>
+            <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '12px' }}>* Transfers require active ZTNA Trust Score &ge; 88, compliant posture, and valid Member 2 nftables lease.</p>
           </div>
         </div>
         
         {/* Attacker / ZTNA Simulation Side Panel */}
-        <div style={{ width: '350px', background: '#1e293b', borderLeft: '1px solid #334155', padding: '25px', color: '#fff', display: 'flex', flexDirection: 'column' }}>
-          <h3 style={{ fontSize: '1.1rem', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px', color: '#f87171' }}>
-            <Flame size={18} /> Attack Simulation Panel
+        <div style={{ width: '350px', background: 'rgba(10,15,28,0.92)', borderLeft: '1px solid var(--border-subtle)', padding: '24px', color: '#fff', display: 'flex', flexDirection: 'column' }}>
+          <h3 style={{ fontSize: '1.05rem', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px', color: '#fb7185' }}>
+            <Flame size={18} /> Live Attack Simulator
           </h3>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '25px', lineHeight: '1.4' }}>
-            Use these tools to simulate malicious activity. ZTNA will detect this in real-time and revoke your session instantly.
+          <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '22px', lineHeight: '1.45' }}>
+            Simulate live cyber threats from this endpoint. ZTNA &amp; Member 2 <code style={{ color: '#22d3ee' }}>nftables</code> will intercept and lock down your session immediately.
           </p>
           
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            <button onClick={() => triggerAttack('impossible_travel')} style={{ padding: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '6px', color: '#fca5a5', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Simulate Impossible Travel</span>
-              <span style={{ fontSize: '0.7rem' }}>Triggers login from Japan while you are in US.</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <button className="scenario-card" onClick={() => triggerAttack('impossible_travel')} style={{ padding: '14px', background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.35)', borderRadius: '10px', color: '#fda4af', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Simulate Impossible Travel</span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Triggers login from Japan 2m after US session.</span>
             </button>
             
-            <button onClick={() => triggerAttack('posture_degrade')} style={{ padding: '12px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: '6px', color: '#fcd34d', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Disable Antivirus (Posture)</span>
-              <span style={{ fontSize: '0.7rem' }}>Drops device posture health instantly.</span>
+            <button className="scenario-card" onClick={() => triggerAttack('posture_degrade')} style={{ padding: '14px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '10px', color: '#fcd34d', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Disable Antivirus (Posture)</span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Drops endpoint health and quarantines device.</span>
             </button>
             
-            <button onClick={() => triggerAttack('lateral_attack')} style={{ padding: '12px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.4)', borderRadius: '6px', color: '#d8b4fe', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Attempt Lateral Movement</span>
-              <span style={{ fontSize: '0.7rem' }}>Bypass proxy and access Admin Zone directly.</span>
+            <button className="scenario-card" onClick={() => triggerAttack('lateral_attack')} style={{ padding: '14px', background: 'rgba(167, 139, 250, 0.08)', border: '1px solid rgba(167, 139, 250, 0.35)', borderRadius: '10px', color: '#ddd6fe', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Attempt Lateral Movement</span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Bypass proxy and probe Finance DB Port 5432 directly.</span>
             </button>
           </div>
         </div>
@@ -2908,6 +3138,11 @@ function DemoBankApp({ onSwitchView }) {
 function App() {
   const [activeTab, setActiveTab] = useState('overview');
   const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
+  const [theme, setTheme] = useState('cyan');
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   const renderTabContent = () => {
     switch (activeTab) {
@@ -2923,25 +3158,99 @@ function App() {
 
   if (viewMode === 'landing') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 50% 20%, rgba(14,165,233,0.14), #050810 60%)', gap: '40px' }}>
-        <div style={{ textAlign: 'center', marginBottom: '20px' }} className="tab-animate">
-          <div className="float-hero" style={{ display: 'inline-block' }}>
-            <ShieldCheck size={64} color="#06b6d4" style={{ marginBottom: '20px', filter: 'drop-shadow(0 0 18px rgba(6,182,212,0.45))' }} />
+      <div style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100vh',
+        width: '100vw',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#04070e',
+        backgroundImage: 'linear-gradient(rgba(148,163,184,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.03) 1px, transparent 1px)',
+        backgroundSize: '42px 42px',
+        overflow: 'hidden',
+        gap: '34px',
+        padding: '24px'
+      }}>
+        {/* Ambient Animated Cyber Orbs */}
+        <div className="orb-ambient" style={{ position: 'absolute', width: '420px', height: '420px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(34,211,238,0.16), transparent 70%)', top: '-90px', left: '10%', pointerEvents: 'none' }} />
+        <div className="orb-ambient" style={{ position: 'absolute', width: '460px', height: '460px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(59,130,246,0.15), transparent 70%)', bottom: '-120px', right: '8%', animationDelay: '-4s', pointerEvents: 'none' }} />
+
+        <div style={{ textAlign: 'center', position: 'relative', zIndex: 2 }} className="tab-animate">
+          <div style={{ position: 'relative', width: '96px', height: '96px', margin: '0 auto 20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className="orbit-ring" style={{ position: 'absolute', inset: 0, borderRadius: '50%', border: '1.5px dashed rgba(34,211,238,0.45)' }} />
+            <div className="float-hero" style={{ width: '68px', height: '68px', borderRadius: '18px', background: 'rgba(13,19,34,0.9)', border: '1px solid rgba(34,211,238,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 28px rgba(34,211,238,0.35)' }}>
+              <ShieldCheck size={36} color="#22d3ee" />
+            </div>
           </div>
-          <h1 style={{ color: '#fff', fontSize: '2.5rem', marginBottom: '10px', letterSpacing: '-0.02em' }}>ZTNA Prototype Demonstration</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '1.1rem' }}>Choose your experience path to see Zero Trust & Micro-Segmentation in action.</p>
+
+          <div className="live-badge" style={{ display: 'inline-flex', marginBottom: '14px' }}>
+            <div className="live-pulse" />
+            <span>ZERO TRUST ACTIVE • 5 ISOLATED ZONES • LINUX NFTABLES PEP</span>
+          </div>
+
+          <h1 style={{ color: '#fff', fontSize: '2.75rem', marginBottom: '10px', letterSpacing: '-0.03em', fontWeight: 700 }}>
+            ZTNA <span style={{ background: 'linear-gradient(90deg, #22d3ee, #60a5fa)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Sentinel</span> Control Plane
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', maxWidth: '620px', margin: '0 auto' }}>
+            Enterprise Zero Trust Network Access with Continuous Trust Scoring, Linux <code style={{ color: '#22d3ee' }}>nftables</code> Micro-Segmentation &amp; Live SIEM Telemetry.
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: '30px' }}>
-          <button className="landing-portal-card" onClick={() => setViewMode('bank')} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px', padding: '40px', background: 'linear-gradient(135deg, #1e293b, #0f172a)', border: '1px solid #334155', borderRadius: '16px', color: '#fff', cursor: 'pointer', width: '320px' }}>
-            <Database size={48} color="#3b82f6" />
-            <span style={{ fontSize: '1.4rem', fontWeight: 'bold' }}>Client Portal</span>
-            <span style={{ fontSize: '0.85rem', color: '#94a3b8', textAlign: 'center' }}>Experience the Demo Banking App. See how ZTNA invisibly protects and enforces sessions.</span>
+
+        <div style={{ display: 'flex', gap: '28px', flexWrap: 'wrap', justifyContent: 'center', position: 'relative', zIndex: 2 }}>
+          <button
+            className="landing-portal-card glass-card"
+            onClick={() => setViewMode('bank')}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '14px',
+              padding: '36px 32px',
+              background: 'linear-gradient(155deg, rgba(17,25,44,0.9), rgba(10,15,28,0.95))',
+              border: '1px solid rgba(59,130,246,0.28)',
+              borderRadius: '18px',
+              color: '#fff',
+              cursor: 'pointer',
+              width: '340px'
+            }}
+          >
+            <div style={{ width: '58px', height: '58px', borderRadius: '14px', background: 'rgba(59,130,246,0.16)', border: '1px solid rgba(59,130,246,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Database size={30} color="#60a5fa" />
+            </div>
+            <span style={{ fontSize: '1.35rem', fontWeight: 700, fontFamily: 'var(--font-display)' }}>Client Portal</span>
+            <span style={{ fontSize: '0.84rem', color: '#94a3b8', textAlign: 'center', lineHeight: 1.5 }}>
+              Experience Global Trust Bank protected invisibly by Zero Trust sessions and live lateral attack interception.
+            </span>
+            <span className="badge badge-allow" style={{ marginTop: '4px' }}>Enter Treasury Portal →</span>
           </button>
-          
-          <button className="landing-portal-card" onClick={() => setViewMode('soc')} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px', padding: '40px', background: 'linear-gradient(135deg, #1e293b, #0f172a)', border: '1px solid #334155', borderRadius: '16px', color: '#fff', cursor: 'pointer', width: '320px' }}>
-            <Activity size={48} color="#06b6d4" />
-            <span style={{ fontSize: '1.4rem', fontWeight: 'bold' }}>SOC Admin</span>
-            <span style={{ fontSize: '0.85rem', color: '#94a3b8', textAlign: 'center' }}>View live network telemetry, nftables micro-segmentation routing, and policy enforcements.</span>
+
+          <button
+            className="landing-portal-card glass-card"
+            onClick={() => setViewMode('soc')}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '14px',
+              padding: '36px 32px',
+              background: 'linear-gradient(155deg, rgba(17,25,44,0.9), rgba(10,15,28,0.95))',
+              border: '1px solid rgba(34,211,238,0.32)',
+              borderRadius: '18px',
+              color: '#fff',
+              cursor: 'pointer',
+              width: '340px'
+            }}
+          >
+            <div style={{ width: '58px', height: '58px', borderRadius: '14px', background: 'rgba(34,211,238,0.16)', border: '1px solid rgba(34,211,238,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Activity size={30} color="#22d3ee" />
+            </div>
+            <span style={{ fontSize: '1.35rem', fontWeight: 700, fontFamily: 'var(--font-display)' }}>SOC Admin Center</span>
+            <span style={{ fontSize: '0.84rem', color: '#94a3b8', textAlign: 'center', lineHeight: 1.5 }}>
+              Inspect animated 5-zone micro-segmentation routing, Linux nftables leases, SIEM alerts &amp; NIST compliance.
+            </span>
+            <span className="badge badge-allow" style={{ marginTop: '4px', background: 'rgba(34,211,238,0.14)', color: '#22d3ee', borderColor: 'rgba(34,211,238,0.35)' }}>Open SOC Dashboard →</span>
           </button>
         </div>
       </div>
@@ -2961,7 +3270,7 @@ function App() {
       <div className="app-container">
         <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
         <main className="main-content">
-          <Topbar activeTab={activeTab} onSwitchView={() => setViewMode('bank')} />
+          <Topbar activeTab={activeTab} onSwitchView={() => setViewMode('bank')} theme={theme} setTheme={setTheme} />
           <div key={activeTab} className="tab-animate">
             {renderTabContent()}
           </div>
