@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  ztna-controller:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ztna-controller-mark2
+    restart: unless-stopped
+    ports:
+      - "8090:8000"
+    environment:
+      - ZTNA_JWT_SECRET=ztna_super_secret_enterprise_key_2026_mark2
+    networks:
+      dmz_net:
+        ipv4_address: 10.0.1.10
+      corp_net:
+        ipv4_address: 10.0.2.10
+      finance_net:
+        ipv4_address: 10.0.4.10
+      admin_net:
+        ipv4_address: 10.0.5.10
+
+  ztna-dashboard:
+    image: node:20-alpine
+    container_name: ztna-dashboard-mark2
+    working_dir: /app
+    volumes:
+      - ./dashboard:/app
+    command: sh -c "node server.js"
+    ports:
+      - "3050:3050"
+    depends_on:
+      - ztna-controller
+    networks:
+      dmz_net:
+        ipv4_address: 10.0.1.30
+
+networks:
+  dmz_net:
+    name: ztna_dmz_public
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.1.0/24
+  corp_net:
+    name: ztna_corp_workstations
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.2.0/24
+  finance_net:
+    name: ztna_finance_zone
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.4.0/24
+  admin_net:
+    name: ztna_admin_core
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.5.0/24
