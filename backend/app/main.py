@@ -3,8 +3,17 @@ Zero Trust Network Access (ZTNA) Controller & Policy Enforcement Gateway.
 Enterprise Prototype for CDAC Sem 5 Cybersecurity Project.
 """
 from typing import Dict, Any, List, Optional
+import sys
 import time
 import asyncio
+
+# Gracefully handle optional C JSON extensions if blocked by OS DLL policies
+for _opt_json_mod in ("ujson", "orjson"):
+    try:
+        __import__(_opt_json_mod)
+    except ImportError:
+        sys.modules.setdefault(_opt_json_mod, None)
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
@@ -19,7 +28,9 @@ from .auth.tokens import (
 from .posture.evaluator import PostureEvaluator, DeviceTelemetry
 from .trust.trust_engine import TrustEngine, TrustEvaluationContext
 from .policy.pdp import PolicyDecisionPoint
-from .microsegmentation.gateway import MicroSegmentationGateway
+from .microsegmentation.gateway import MicroSegmentationGateway, ZONE_DEFAULT_IPS
+from .microsegmentation.nftables_driver import nft_enforcer
+from .microsegmentation.allowlist import allowlist_manager
 from .siem.detector import siem_detector
 from .workloads import services
 from .simulator.scenarios import ScenarioSimulator
@@ -172,7 +183,9 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                 "recent_logs": AUDIT_LOGS[:20],
                 "active_sessions": list_active_sessions(),
                 "recent_alerts": siem_detector.get_alerts(15),
-                "traffic_flows": MicroSegmentationGateway.get_traffic_flows(20)
+                "traffic_flows": MicroSegmentationGateway.get_traffic_flows(30),
+                "network_topology": MicroSegmentationGateway.get_zone_topology(),
+                "allowlist_rules": allowlist_manager.list_rules()
             }
         })
         while True:
@@ -198,7 +211,10 @@ async def login(req: LoginRequest):
     # Check threat detector for brute force tracking
     alert = siem_detector.record_login_attempt(req.source_ip, req.username, auth_result["authenticated"])
     if alert:
+        if siem_detector.is_ip_quarantined(req.source_ip):
+            nft_enforcer.quarantine_ip(req.source_ip, reason="BRUTE_FORCE_ATTACK")
         await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": alert})
+        await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
 
     if not auth_result["authenticated"]:
         # Log failed access event
@@ -360,18 +376,19 @@ async def evaluate_access_request(
         source_zone=req.source_zone or "USER_CORPORATE"
     )
 
-    # 3. Micro-Segmentation Gateway check
-    target_zone = pdp_decision.get("target_zone", "FINANCE_ZONE")
-    flow = MicroSegmentationGateway.inspect_flow(
+    # 3. Member 2 Network Enforcement Integration (Sync Member 1 PDP Decision -> nftables PEP)
+    enforcement = MicroSegmentationGateway.enforce_member1_decision(
+        pdp_decision=pdp_decision,
         source_zone=req.source_zone or "USER_CORPORATE",
-        dest_zone=target_zone,
         source_ip=req.source_ip or "10.0.2.45",
-        dest_ip="10.0.4.15",
-        port=443,
-        has_ztna_token=(pdp_decision["decision"] == "ALLOW"),
+        username=username,
+        role=role,
         trust_score=current_trust,
-        user_role=role
+        port=443,
+        protocol="TCP",
+        session_id=session["session_id"]
     )
+    flow = enforcement["flow"]
 
     # Log to audit trail and broadcast
     evt = log_audit_event(
@@ -387,6 +404,7 @@ async def evaluate_access_request(
     )
     await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": flow})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     await ws_manager.broadcast({"type": "SESSIONS_UPDATED", "payload": list_active_sessions()})
 
     return {
@@ -395,35 +413,105 @@ async def evaluate_access_request(
         "trust": trust_eval,
         "posture": posture_result,
         "microsegmentation_flow": flow,
+        "network_enforcement": enforcement,
         "policy_id": pdp_decision["policy_id"]
     }
 
-# ----------------- Micro-segmentation & Network Endpoints ----------------- #
+# ----------------- Micro-segmentation & Network Endpoints (Member 2) ----------------- #
 @app.get("/api/network/zones")
 def get_zones():
     return MicroSegmentationGateway.get_zone_topology()
 
 @app.get("/api/network/flows")
-def get_flows(limit: int = 50):
-    return MicroSegmentationGateway.get_traffic_flows(limit)
+def get_flows(limit: int = 50, action: Optional[str] = None):
+    return MicroSegmentationGateway.get_traffic_flows(limit, action_filter=action)
+
+@app.get("/api/network/nftables")
+def get_nftables_status():
+    return nft_enforcer.get_status(allowlist_manager.list_rules())
+
+@app.post("/api/network/nftables/sync")
+async def sync_nftables_policy():
+    res = nft_enforcer.apply_base_policy()
+    status = nft_enforcer.get_status(allowlist_manager.list_rules())
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": status})
+    return {"sync": res, "status": status}
+
+@app.get("/api/network/allowlist")
+def get_allowlist():
+    return allowlist_manager.list_rules()
+
+@app.post("/api/network/allowlist")
+async def create_or_update_allowlist_rule(rule_data: Dict[str, Any]):
+    saved = allowlist_manager.add_or_update_rule(rule_data)
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": allowlist_manager.list_rules()})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    return {"status": "success", "rule": saved}
+
+@app.post("/api/network/allowlist/{rule_id}/toggle")
+async def toggle_allowlist_rule(rule_id: str, enabled: Optional[bool] = None):
+    rule = allowlist_manager.toggle_rule(rule_id, enabled=enabled)
+    if not rule:
+        raise HTTPException(status_code=404, detail=f"Allowlist rule '{rule_id}' not found")
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": allowlist_manager.list_rules()})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    return {"status": "success", "rule": rule}
+
+@app.delete("/api/network/allowlist/{rule_id}")
+async def delete_allowlist_rule(rule_id: str):
+    if not allowlist_manager.delete_rule(rule_id):
+        raise HTTPException(status_code=404, detail=f"Allowlist rule '{rule_id}' not found")
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": allowlist_manager.list_rules()})
+    return {"status": "success", "deleted": rule_id}
+
+@app.get("/api/network/matrix")
+def get_zone_matrix():
+    return allowlist_manager.get_zone_matrix()
+
+@app.post("/api/network/test-lateral-movement")
+async def run_lateral_movement_tests():
+    report = MicroSegmentationGateway.run_lateral_movement_suite()
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    await ws_manager.broadcast({"type": "STATS_UPDATED", "payload": get_telemetry_metrics()})
+    return report
+
+@app.post("/api/network/quarantine")
+async def quarantine_network_ip(ip: str = Query(...), reason: str = Query("Manual SecOps Quarantine")):
+    siem_detector.quarantined_ips.add(ip)
+    res = nft_enforcer.quarantine_ip(ip, reason=reason)
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    return {"status": "success", "quarantine": res}
 
 @app.post("/api/network/simulate-flow")
 async def simulate_flow(
     source_zone: str = Query("USER_CORPORATE"),
     dest_zone: str = Query("FINANCE_ZONE"),
+    port: int = Query(443),
+    protocol: str = Query("TCP"),
     has_token: bool = Query(False),
-    trust_score: float = Query(0.0)
+    trust_score: float = Query(0.0),
+    user_role: Optional[str] = Query(None),
+    source_ip: Optional[str] = Query(None),
+    dest_ip: Optional[str] = Query(None),
+    username: Optional[str] = Query(None)
 ):
+    resolved_role = user_role or ("ADMIN" if has_token and trust_score >= 90 else "FINANCE" if has_token else None)
+    resolved_src_ip = source_ip or ZONE_DEFAULT_IPS.get(source_zone, "10.0.2.77")
+    resolved_dst_ip = dest_ip or ZONE_DEFAULT_IPS.get(dest_zone, "10.0.4.10")
     flow = MicroSegmentationGateway.inspect_flow(
         source_zone=source_zone,
         dest_zone=dest_zone,
-        source_ip="10.0.2.77",
-        dest_ip="10.0.4.10",
-        port=443,
+        source_ip=resolved_src_ip,
+        dest_ip=resolved_dst_ip,
+        port=port,
+        protocol=protocol,
         has_ztna_token=has_token,
-        trust_score=trust_score
+        trust_score=trust_score,
+        user_role=resolved_role,
+        username=username or ("ztna_brokered_user" if has_token else "unauthenticated_probe")
     )
     await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": flow})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     return flow
 
 # ----------------- Policy Management ----------------- #
@@ -457,7 +545,9 @@ def get_quarantined():
 @app.post("/api/siem/clear-quarantine")
 async def clear_quarantine(entity: str = Query(...)):
     siem_detector.clear_quarantine(entity)
+    nft_enforcer.release_quarantine(entity)
     await ws_manager.broadcast({"type": "QUARANTINE_CLEARED", "payload": entity})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     return {"status": "success", "message": f"Quarantine lifted for {entity}"}
 
 # ----------------- Simulated Enterprise Workloads ----------------- #
@@ -506,25 +596,49 @@ async def dispatch_wire_transfer(
     session_status = session.get("status", "ACTIVE")
 
     # 1. Check session state restrictions (e.g. from anomaly detection / impossible travel)
+    src_ip = session.get("source_ip", "10.0.2.45")
     if session_status in ["STEP_UP_REQUIRED", "QUARANTINED", "REVOKED"]:
+        verdict = "STEP_UP_MFA" if session_status == "STEP_UP_REQUIRED" else "DENY"
         reason = f"Access blocked by ZTNA: Session status is {session_status}. Step-Up verification required."
+        enf = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision={"decision": verdict, "target_zone": "FINANCE_ZONE", "policy_id": "POL-005", "reason": reason},
+            source_zone="USER_CORPORATE",
+            source_ip=src_ip,
+            username=username,
+            role=role,
+            trust_score=current_trust,
+            port=443,
+            session_id=session.get("session_id")
+        )
         evt = log_audit_event(
             username=username,
             role=role,
             resource="/api/protected/finance/transfer",
-            decision="STEP_UP_MFA" if session_status == "STEP_UP_REQUIRED" else "DENY",
+            decision=verdict,
             trust_score=current_trust,
             device_id=device_id,
             reason=reason,
-            source_ip=session.get("source_ip", "10.0.2.45"),
+            source_ip=src_ip,
             action="POST"
         )
         await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+        await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": enf["flow"]})
+        await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
         raise HTTPException(status_code=403, detail=reason)
 
     # 2. Check dynamic continuous trust score requirement (Policy POL-005: min_trust 88)
     if current_trust < 88.0:
         reason = f"Access blocked by ZTNA: Dynamic trust score ({current_trust}/100) is below required policy threshold (88/100)."
+        enf = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision={"decision": "DENY", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005", "reason": reason},
+            source_zone="USER_CORPORATE",
+            source_ip=src_ip,
+            username=username,
+            role=role,
+            trust_score=current_trust,
+            port=443,
+            session_id=session.get("session_id")
+        )
         evt = log_audit_event(
             username=username,
             role=role,
@@ -533,13 +647,25 @@ async def dispatch_wire_transfer(
             trust_score=current_trust,
             device_id=device_id,
             reason=reason,
-            source_ip=session.get("source_ip", "10.0.2.45"),
+            source_ip=src_ip,
             action="POST"
         )
         await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+        await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": enf["flow"]})
+        await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
         raise HTTPException(status_code=403, detail=reason)
 
     # 3. Capital disbursement allowed
+    enf = MicroSegmentationGateway.enforce_member1_decision(
+        pdp_decision={"decision": "ALLOW", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005"},
+        source_zone="USER_CORPORATE",
+        source_ip=src_ip,
+        username=username,
+        role=role,
+        trust_score=current_trust,
+        port=443,
+        session_id=session.get("session_id")
+    )
     evt = log_audit_event(
         username=username,
         role=role,
@@ -548,10 +674,12 @@ async def dispatch_wire_transfer(
         trust_score=current_trust,
         device_id=device_id,
         reason=f"Wire transfer authorized by ZTNA PEP. Posture COMPLIANT, Trust={current_trust} >= 88",
-        source_ip=session.get("source_ip", "10.0.2.45"),
+        source_ip=src_ip,
         action="POST"
     )
     await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": enf["flow"]})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     return {
         "status": "DISPATCHED",
         "transfer_id": f"WIRE-{int(time.time())}",
@@ -591,6 +719,7 @@ async def run_scenario(scenario_id: str, username: Optional[str] = None):
         
     await ws_manager.broadcast({"type": "SCENARIO_EXECUTED", "payload": res})
     await ws_manager.broadcast({"type": "SESSIONS_UPDATED", "payload": list_active_sessions()})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     await ws_manager.broadcast({"type": "STATS_UPDATED", "payload": get_telemetry_metrics()})
     return res
 

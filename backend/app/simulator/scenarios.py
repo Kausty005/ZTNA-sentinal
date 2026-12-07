@@ -10,6 +10,8 @@ from ..posture.evaluator import PostureEvaluator, DeviceTelemetry
 from ..trust.trust_engine import TrustEngine, TrustEvaluationContext
 from ..policy.pdp import PolicyDecisionPoint
 from ..microsegmentation.gateway import MicroSegmentationGateway
+from ..microsegmentation.nftables_driver import nft_enforcer
+from ..microsegmentation.allowlist import allowlist_manager
 from ..siem.detector import siem_detector
 
 class ScenarioSimulator:
@@ -144,16 +146,19 @@ class ScenarioSimulator:
             source_zone="USER_CORPORATE"
         )
         
-        flow = MicroSegmentationGateway.inspect_flow(
+        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision=pdp_decision,
             source_zone="USER_CORPORATE",
-            dest_zone="FINANCE_ZONE",
             source_ip="10.0.2.45",
-            dest_ip="10.0.4.15",
-            port=443,
-            has_ztna_token=True,
+            username=username,
+            role=role,
             trust_score=trust["trust_score"],
-            user_role=role
+            port=443,
+            session_id=session_id
         )
+        flow = enforcement["flow"]
+        self.log_event("TRAFFIC_FLOW", flow)
+        self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
         
         self.record_audit(
             username=username,
@@ -218,6 +223,19 @@ class ScenarioSimulator:
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+
+        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision=pdp_decision,
+            source_zone="USER_CORPORATE",
+            source_ip="10.0.2.45",
+            username=username,
+            role=role,
+            trust_score=trust["trust_score"],
+            port=443,
+            session_id=session_id
+        )
+        self.log_event("TRAFFIC_FLOW", enforcement["flow"])
+        self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
             
         self.record_audit(
             username=username,
@@ -256,8 +274,11 @@ class ScenarioSimulator:
             port=5432,
             protocol="TCP",
             has_ztna_token=False,
-            trust_score=0.0
+            trust_score=0.0,
+            username="attacker_compromised_host"
         )
+        self.log_event("TRAFFIC_FLOW", flow)
+        self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
         
         alert = siem_detector.record_lateral_movement_attempt(
             source_ip=source_ip,
@@ -339,6 +360,19 @@ class ScenarioSimulator:
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="QUARANTINED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+
+        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision=pdp_decision,
+            source_zone="USER_CORPORATE",
+            source_ip="10.0.2.80",
+            username=username,
+            role=role,
+            trust_score=trust["trust_score"],
+            port=443,
+            session_id=session_id
+        )
+        self.log_event("TRAFFIC_FLOW", enforcement["flow"])
+        self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
             
         self.record_audit(
             username=username,
@@ -376,6 +410,9 @@ class ScenarioSimulator:
             results.append({"attempt": i + 1, "status": res.get("reason"), "error": res.get("error")})
             
         is_quarantined = siem_detector.is_ip_quarantined(attacker_ip)
+        if is_quarantined:
+            nft_enforcer.quarantine_ip(attacker_ip, reason="BRUTE_FORCE_ATTACK")
+            self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
         
         self.record_audit(
             username=target_user,
@@ -440,6 +477,19 @@ class ScenarioSimulator:
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
             self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+
+        enforcement = MicroSegmentationGateway.enforce_member1_decision(
+            pdp_decision={"decision": "STEP_UP_MFA", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005"},
+            source_zone="USER_CORPORATE",
+            source_ip="203.0.113.89",
+            username=username,
+            role=role,
+            trust_score=trust["trust_score"],
+            port=443,
+            session_id=session_id
+        )
+        self.log_event("TRAFFIC_FLOW", enforcement["flow"])
+        self.log_event("NFTABLES_UPDATED", nft_enforcer.get_status(allowlist_manager.list_rules()))
         
         # Log to official Decision Audit Trail
         self.record_audit(
