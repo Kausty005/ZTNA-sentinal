@@ -2,8 +2,24 @@
 Zero Trust Security & Performance Report Generator.
 Evaluates compliance against NIST SP 800-207 and generates audit analytics.
 """
+import csv
+import io
 from typing import Dict, Any, List
 import time
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Any, default: str = "") -> str:
+    """
+    Normalize a CSV cell value and neutralize spreadsheet formula injection
+    (leading '=', '+', '-', '@', tab, or CR, even after leading whitespace).
+    """
+    text = default if value is None else str(value)
+    text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    if text and (text[0] in _CSV_FORMULA_PREFIXES or text.lstrip()[:1] in {"=", "+", "-", "@"}):
+        return f"'{text}"
+    return text
 
 class ReportGenerator:
     @staticmethod
@@ -89,17 +105,18 @@ class ReportGenerator:
     @staticmethod
     def generate_csv_logs(audit_logs: List[Dict[str, Any]]) -> str:
         headers = ["timestamp", "username", "role", "resource", "decision", "trust_score", "device_id", "reason"]
-        rows = [",".join(headers)]
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(headers)
         for log in audit_logs:
-            row = [
-                str(log.get("timestamp", "")),
-                str(log.get("username", "anonymous")),
-                str(log.get("role", "none")),
-                f'"{log.get("resource", "")}"',
-                str(log.get("decision", "")),
-                str(log.get("trust_score", "")),
-                str(log.get("device_id", "unknown")),
-                f'"{log.get("reason", "").replace(chr(34), chr(39))}"'
-            ]
-            rows.append(",".join(row))
-        return "\n".join(rows)
+            writer.writerow([
+                sanitize_csv_cell(log.get("timestamp", "")),
+                sanitize_csv_cell(log.get("username", "anonymous"), default="anonymous"),
+                sanitize_csv_cell(log.get("role", "none"), default="none"),
+                sanitize_csv_cell(log.get("resource", "")),
+                sanitize_csv_cell(log.get("decision", "")),
+                sanitize_csv_cell(log.get("trust_score", "")),
+                sanitize_csv_cell(log.get("device_id", "unknown"), default="unknown"),
+                sanitize_csv_cell(log.get("reason", "")),
+            ])
+        return buf.getvalue().rstrip("\n")
