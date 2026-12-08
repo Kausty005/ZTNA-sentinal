@@ -3,9 +3,25 @@ Zero Trust Security & Performance Report Generator.
 Evaluates compliance against NIST SP 800-207 from live system state and generates
 meaningful executive security summaries, Markdown reports, and CSV exports.
 """
-from typing import Dict, Any, List, Optional
 from collections import Counter
+import csv
+import io
 import time
+from typing import Dict, Any, List, Optional
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Any, default: str = "") -> str:
+    """
+    Normalize a CSV cell value and neutralize spreadsheet formula injection
+    (leading '=', '+', '-', '@', tab, or CR, even after leading whitespace).
+    """
+    text = default if value is None else str(value)
+    text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    if text and (text[0] in _CSV_FORMULA_PREFIXES or text.lstrip()[:1] in {"=", "+", "-", "@"}):
+        return f"'{text}"
+    return text
 
 
 class ReportGenerator:
@@ -66,7 +82,6 @@ class ReportGenerator:
         quarantined_devices: Optional[List[str]],
         traffic_flows: Optional[List[Dict[str, Any]]],
     ) -> Dict[str, Any]:
-        # Lazy imports prevent circular import loops at startup
         if incidents is None or quarantined_ips is None or quarantined_devices is None:
             from ..siem.detector import siem_detector
             if incidents is None:
@@ -89,8 +104,8 @@ class ReportGenerator:
             nftables_status = nft_enforcer.get_status(allowlist_rules)
 
         if active_sessions is None:
-            from ..auth.tokens import list_active_sessions
-            active_sessions = list_active_sessions()
+            from ..auth.tokens import get_sanitized_telemetry_sessions
+            active_sessions = get_sanitized_telemetry_sessions(include_inactive=False)
 
         if traffic_flows is None:
             from ..microsegmentation.gateway import MicroSegmentationGateway
@@ -350,7 +365,8 @@ class ReportGenerator:
             posture_alerts = [a for a in alerts if a.get("threat_type") == "ENDPOINT_POSTURE_DEGRADATION"]
             unquarantined_degraded = [
                 a for a in posture_alerts
-                if a.get("device_id") not in q_devs and not a.get("auto_contained")
+                if not a.get("auto_contained")
+                and (a.get("device_id") and a.get("device_id") not in q_devs)
             ]
             t5_contain_pts = max(0.0, 40.0 - len(unquarantined_degraded) * 20.0)
             if unquarantined_degraded:
@@ -593,7 +609,6 @@ class ReportGenerator:
             if log.get("decision") in ("DENY", "QUARANTINE", "STEP_UP_MFA") and log.get("resource")
         )
 
-        # User risk summary combining audit trust scores & alert counts
         user_trust_samples: Dict[str, List[float]] = {}
         for log in audit_logs:
             u = log.get("username")
@@ -621,7 +636,6 @@ class ReportGenerator:
         correlated_incidents = [i for i in incidents if i.get("correlated")]
         open_incidents = [i for i in incidents if i.get("status") == "OPEN"]
 
-        # Build prioritized actionable recommendations
         recommendations: List[str] = []
         if open_incidents:
             recommendations.append(
@@ -743,28 +757,22 @@ class ReportGenerator:
 
     @staticmethod
     def generate_csv_logs(audit_logs: List[Dict[str, Any]]) -> str:
-        headers = [
-            "timestamp", "username", "role", "resource", "decision",
-            "trust_score", "device_id", "reason", "source_ip", "action",
-        ]
-        rows = [",".join(headers)]
+        headers = ["timestamp", "username", "role", "resource", "decision", "trust_score", "device_id", "reason"]
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(headers)
         for log in audit_logs:
-            reason_clean = str(log.get("reason", "")).replace('"', "'")
-            resource_clean = str(log.get("resource", "")).replace('"', "'")
-            row = [
-                str(log.get("timestamp", "")),
-                str(log.get("username", "anonymous")),
-                str(log.get("role", "none")),
-                f'"{resource_clean}"',
-                str(log.get("decision", "")),
-                str(log.get("trust_score", "")),
-                str(log.get("device_id", "unknown")),
-                f'"{reason_clean}"',
-                str(log.get("source_ip", "")),
-                str(log.get("action", "GET")),
-            ]
-            rows.append(",".join(row))
-        return "\n".join(rows)
+            writer.writerow([
+                sanitize_csv_cell(log.get("timestamp", "")),
+                sanitize_csv_cell(log.get("username", "anonymous"), default="anonymous"),
+                sanitize_csv_cell(log.get("role", "none"), default="none"),
+                sanitize_csv_cell(log.get("resource", "")),
+                sanitize_csv_cell(log.get("decision", "")),
+                sanitize_csv_cell(log.get("trust_score", "")),
+                sanitize_csv_cell(log.get("device_id", "unknown"), default="unknown"),
+                sanitize_csv_cell(log.get("reason", "")),
+            ])
+        return buf.getvalue().rstrip("\n")
 
     @staticmethod
     def generate_incidents_csv(incidents: List[Dict[str, Any]]) -> str:
@@ -772,20 +780,20 @@ class ReportGenerator:
             "incident_id", "title", "severity", "risk_score", "status",
             "attack_pattern", "alert_count", "affected_users", "source_ips", "affected_devices",
         ]
-        rows = [",".join(headers)]
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(headers)
         for inc in incidents:
-            title_clean = str(inc.get("title", "")).replace('"', "'")
-            row = [
-                str(inc.get("incident_id", "")),
-                f'"{title_clean}"',
-                str(inc.get("severity", "")),
-                str(inc.get("risk_score", "")),
-                str(inc.get("status", "")),
-                str(inc.get("attack_pattern") or "SINGLE_VECTOR"),
-                str(inc.get("alert_count", 0)),
-                f'"{";".join(inc.get("affected_users", []))}"',
-                f'"{";".join(inc.get("source_ips", []))}"',
-                f'"{";".join(inc.get("affected_devices", []))}"',
-            ]
-            rows.append(",".join(row))
-        return "\n".join(rows)
+            writer.writerow([
+                sanitize_csv_cell(inc.get("incident_id", "")),
+                sanitize_csv_cell(inc.get("title", "")),
+                sanitize_csv_cell(inc.get("severity", "")),
+                sanitize_csv_cell(inc.get("risk_score", "")),
+                sanitize_csv_cell(inc.get("status", "")),
+                sanitize_csv_cell(inc.get("attack_pattern") or "SINGLE_VECTOR"),
+                sanitize_csv_cell(inc.get("alert_count", 0)),
+                sanitize_csv_cell(";".join(inc.get("affected_users", []))),
+                sanitize_csv_cell(";".join(inc.get("source_ips", []))),
+                sanitize_csv_cell(";".join(inc.get("affected_devices", []))),
+            ])
+        return buf.getvalue().rstrip("\n")

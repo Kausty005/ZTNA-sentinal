@@ -100,32 +100,40 @@ class QuarantineManager:
 
     def sync_external_sets(
         self,
-        quarantined_ips_set: Set[str],
-        quarantined_devices_set: Set[str],
+        quarantined_ips_set: Optional[Set[str]],
+        quarantined_devices_set: Optional[Set[str]],
         now: Optional[float] = None,
     ) -> None:
-        """Backfill metadata if callers mutate quarantined_ips/quarantined_devices sets directly."""
+        """Keep ip_records/device_records in sync if callers mutate legacy sets directly."""
         ts = now if now is not None else time.time()
-        for ip in list(quarantined_ips_set):
-            if ip not in self.ip_records:
-                self.quarantine_ip(
-                    ip=ip,
-                    reason="External / Manual Quarantine",
-                    severity="HIGH",
-                    auto=False,
-                    quarantined_ips_set=quarantined_ips_set,
-                    now=ts,
-                )
-        for dev in list(quarantined_devices_set):
-            if dev not in self.device_records:
-                self.quarantine_device(
-                    device_id=dev,
-                    reason="External / Manual Device Quarantine",
-                    severity="HIGH",
-                    auto=False,
-                    quarantined_devices_set=quarantined_devices_set,
-                    now=ts,
-                )
+        if quarantined_ips_set is not None:
+            for ip in list(self.ip_records.keys()):
+                if ip not in quarantined_ips_set:
+                    self.ip_records.pop(ip, None)
+            for ip in list(quarantined_ips_set):
+                if ip not in self.ip_records:
+                    self.quarantine_ip(
+                        ip=ip,
+                        reason="External / Manual Quarantine",
+                        severity="HIGH",
+                        auto=False,
+                        quarantined_ips_set=quarantined_ips_set,
+                        now=ts,
+                    )
+        if quarantined_devices_set is not None:
+            for dev in list(self.device_records.keys()):
+                if dev not in quarantined_devices_set:
+                    self.device_records.pop(dev, None)
+            for dev in list(quarantined_devices_set):
+                if dev not in self.device_records:
+                    self.quarantine_device(
+                        device_id=dev,
+                        reason="External / Manual Device Quarantine",
+                        severity="HIGH",
+                        auto=False,
+                        quarantined_devices_set=quarantined_devices_set,
+                        now=ts,
+                    )
 
     def quarantine_ip(
         self,
@@ -223,7 +231,7 @@ class QuarantineManager:
     ) -> bool:
         ts = now if now is not None else time.time()
         if quarantined_ips_set is not None:
-            self.sync_external_sets(quarantined_ips_set, set(), now=ts)
+            self.sync_external_sets(quarantined_ips_set, None, now=ts)
         self.prune_expired(quarantined_ips_set=quarantined_ips_set, now=ts)
         return ip in self.ip_records
 
@@ -235,7 +243,7 @@ class QuarantineManager:
     ) -> bool:
         ts = now if now is not None else time.time()
         if quarantined_devices_set is not None:
-            self.sync_external_sets(set(), quarantined_devices_set, now=ts)
+            self.sync_external_sets(None, quarantined_devices_set, now=ts)
         self.prune_expired(quarantined_devices_set=quarantined_devices_set, now=ts)
         return device_id in self.device_records
 

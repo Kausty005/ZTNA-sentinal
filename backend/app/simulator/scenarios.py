@@ -6,7 +6,11 @@ behavioral analytics, alert correlation, and automated containment.
 from typing import Dict, Any, Callable, Optional, List
 import time
 from ..auth.idp import IdentityProvider
-from ..auth.tokens import update_session_trust, ACTIVE_SESSIONS
+from ..auth.tokens import (
+    ACTIVE_SESSIONS,
+    get_sanitized_telemetry_sessions,
+    update_session_trust,
+)
 from ..posture.evaluator import PostureEvaluator, DeviceTelemetry
 from ..trust.trust_engine import TrustEngine, TrustEvaluationContext
 from ..policy.pdp import PolicyDecisionPoint
@@ -231,7 +235,7 @@ class ScenarioSimulator:
 
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="ACTIVE")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
 
         pdp_decision = self._timed_pdp_evaluate(
             username=username,
@@ -243,7 +247,6 @@ class ScenarioSimulator:
             source_zone="USER_CORPORATE"
         )
 
-        # Record baseline observation in UEBA without raising false anomalies
         siem_detector.behavior_analyzer.record_baseline_observation(
             username=username,
             device_id=device_id,
@@ -330,7 +333,7 @@ class ScenarioSimulator:
 
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
 
         enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision=pdp_decision,
@@ -475,7 +478,7 @@ class ScenarioSimulator:
 
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="QUARANTINED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
 
         enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision=pdp_decision,
@@ -613,7 +616,7 @@ class ScenarioSimulator:
 
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
 
         enforcement = MicroSegmentationGateway.enforce_pdp_decision(
             pdp_decision={"decision": "STEP_UP_MFA", "target_zone": "FINANCE_ZONE", "policy_id": "POL-005"},
@@ -671,7 +674,6 @@ class ScenarioSimulator:
         target_resource = "/api/protected/hr/payroll" if role == "HR" else "/api/protected/finance/transfer"
         attacker_ip = "198.51.100.140"
 
-        # Seed normal daytime working baseline (10:00-14:00 on trusted corporate workstation)
         for hr in (10, 11, 14):
             siem_detector.behavior_analyzer.record_baseline_observation(
                 username=username,
@@ -682,7 +684,6 @@ class ScenarioSimulator:
                 hour_override=hr,
             )
 
-        # Simulate anomalous 02:30 AM access from an unseen unmanaged device
         beh_res = siem_detector.analyze_behavior(
             username=username,
             role=role,
@@ -826,7 +827,6 @@ class ScenarioSimulator:
         rogue_device = "DEV-ROGUE-APT-01"
         now = time.time()
 
-        # Stage 1: Impossible Travel from Russia shortly after US session
         siem_detector.user_locations[username] = {
             "country": "United States",
             "city": "New York",
@@ -846,7 +846,6 @@ class ScenarioSimulator:
         if travel_alert:
             self.log_event("THREAT_ALERT", travel_alert)
 
-        # Stage 2: Unmanaged device access to Finance Transfer
         siem_detector.behavior_analyzer.record_baseline_observation(
             username=username,
             device_id="DEV-CORP-LINUX-04",
@@ -867,7 +866,6 @@ class ScenarioSimulator:
         for al in beh["alerts"]:
             self.log_event("THREAT_ALERT", al)
 
-        # Stage 3: Lateral movement attempt to Finance DB
         lat_alert = siem_detector.record_lateral_movement_attempt(
             source_ip=attacker_ip,
             source_zone="USER_CORPORATE",

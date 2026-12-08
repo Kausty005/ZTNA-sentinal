@@ -2,29 +2,59 @@
 Unit & API Integration tests for Member 3 Dynamic NIST SP 800-207 Evaluation
 and Meaningful Security Reports.
 """
+import base64
+import copy
+import hashlib
+import hmac
+import struct
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app import config, main
 from backend.app.config import RESOURCE_POLICIES
 from backend.app.reports.generator import ReportGenerator
 from backend.app.siem.detector import siem_detector
 from backend.app.main import app, AUDIT_LOGS
-from backend.app.auth.idp import USERS_DB
+from backend.app.auth import idp, tokens
+from backend.app.auth.idp import TOTP_PERIOD_SECONDS, USERS_DB, IdentityProvider
 from backend.app.auth.tokens import ACTIVE_SESSIONS
 from backend.app.microsegmentation.nftables_driver import nft_enforcer
 
 
+def _totp(secret_b32: str, ts: float) -> str:
+    key = base64.b32decode(secret_b32, casefold=False)
+    step = int(ts // TOTP_PERIOD_SECONDS)
+    msg = struct.pack(">Q", step)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return f"{code % 1_000_000:06d}"
+
+
 @pytest.fixture(autouse=True)
 def reset_state():
+    users_snapshot = copy.deepcopy(USERS_DB)
+    policies_snapshot = copy.deepcopy(main.pdp_engine.policies)
     siem_detector.reset()
     AUDIT_LOGS.clear()
     ACTIVE_SESSIONS.clear()
+    tokens._WS_TICKETS.clear()
     nft_enforcer.quarantined_ips.clear()
     nft_enforcer.dynamic_leases.clear()
     ReportGenerator.reset_latency_samples()
-    for u in USERS_DB.values():
-        u["failed_attempts"] = 0
-        u["locked_until"] = 0
+    yield
+    USERS_DB.clear()
+    USERS_DB.update(users_snapshot)
+    main.pdp_engine.policies = policies_snapshot
+    siem_detector.reset()
+    AUDIT_LOGS.clear()
+    ACTIVE_SESSIONS.clear()
+    tokens._WS_TICKETS.clear()
+    nft_enforcer.quarantined_ips.clear()
+    nft_enforcer.dynamic_leases.clear()
+    ReportGenerator.reset_latency_samples()
 
 
 class TestDynamicNistCompliance:
@@ -192,8 +222,8 @@ class TestSecurityReportsAndExports:
         assert "## NIST SP 800-207 Tenet Evaluation" in md
 
         csv_logs = ReportGenerator.generate_csv_logs(logs)
+        assert "timestamp,username,role,resource,decision,trust_score,device_id,reason" in csv_logs
         assert "alice_admin" in csv_logs
-        assert "198.51.100.77" in csv_logs
 
         csv_inc = ReportGenerator.generate_incidents_csv(incidents)
         assert "INC-0001" in csv_inc
@@ -201,58 +231,79 @@ class TestSecurityReportsAndExports:
 
 
 class TestFastApiMember3Endpoints:
-    def test_siem_simulator_and_reports_api_flow(self):
+    def test_siem_simulator_and_reports_api_flow(self, monkeypatch):
+        fake_now = time.time() - 120.0
+        monkeypatch.setattr(idp.time, "time", lambda: fake_now)
+        monkeypatch.setattr(tokens.time, "time", lambda: fake_now)
+        monkeypatch.setattr(config, "ZTNA_ENABLE_SIMULATOR", True)
+
         client = TestClient(app)
 
+        IdentityProvider.enroll_mfa("alice_admin")
+        login_res = client.post(
+            "/api/auth/login",
+            json={"username": "alice_admin", "password": "AdminPass2026!", "source_ip": "10.0.2.10"},
+        )
+        assert login_res.status_code == 200, login_res.text
+        step_tok = login_res.json()["token"]["access_token"]
+        mfa_res = client.post(
+            "/api/auth/mfa/verify",
+            headers={"Authorization": f"Bearer {step_tok}"},
+            json={"mfa_code": _totp(USERS_DB["alice_admin"]["mfa_secret"], fake_now)},
+        )
+        assert mfa_res.status_code == 200, mfa_res.text
+        hdrs = {"Authorization": f"Bearer {mfa_res.json()['access_token']}"}
+
         # List scenarios
-        r_list = client.get("/api/simulator/scenarios")
+        r_list = client.get("/api/simulator/scenarios", headers=hdrs)
         assert r_list.status_code == 200
         assert len(r_list.json()) == 10
 
-        # Run coordinated attack & behavioral anomaly
-        r_coord = client.post("/api/simulator/run/coordinated_attack")
+        # Run coordinated attack
+        r_coord = client.post("/api/simulator/run/coordinated_attack", headers=hdrs)
         assert r_coord.status_code == 200
         coord_data = r_coord.json()
         assert coord_data["escalated_severity"] == "CRITICAL"
         inc_id = coord_data["incident_id"]
 
         # Query SIEM endpoints
-        r_alerts = client.get("/api/siem/alerts?severity=CRITICAL")
+        r_alerts = client.get("/api/siem/alerts?severity=CRITICAL", headers=hdrs)
         assert r_alerts.status_code == 200
         assert len(r_alerts.json()) >= 1
 
-        r_inc = client.get(f"/api/siem/incidents/{inc_id}")
+        r_inc = client.get(f"/api/siem/incidents/{inc_id}", headers=hdrs)
         assert r_inc.status_code == 200
         assert r_inc.json()["incident_id"] == inc_id
 
         r_upd = client.post(
             f"/api/siem/incidents/{inc_id}/status",
+            headers=hdrs,
             json={"status": "RESOLVED", "actor": "gauri", "notes": "Contained & verified"},
         )
         assert r_upd.status_code == 200
         assert r_upd.json()["incident"]["status"] == "RESOLVED"
 
-        r_sum = client.get("/api/siem/summary")
+        r_sum = client.get("/api/siem/summary", headers=hdrs)
         assert r_sum.status_code == 200
         assert r_sum.json()["total_alerts"] >= 1
 
-        r_q = client.get("/api/siem/quarantined")
+        r_q = client.get("/api/siem/quarantined", headers=hdrs)
         assert r_q.status_code == 200
         assert "ip_details" in r_q.json()
 
         # Query Reports endpoints
-        r_nist = client.get("/api/reports/nist")
+        r_nist = client.get("/api/reports/nist", headers=hdrs)
         assert r_nist.status_code == 200
         assert "nist_tenets" in r_nist.json()
 
-        r_sec = client.get("/api/reports/security-summary")
+        r_sec = client.get("/api/reports/security-summary", headers=hdrs)
         assert r_sec.status_code == 200
         assert "executive_summary" in r_sec.json()
 
-        r_md = client.get("/api/reports/export/markdown")
+        r_md = client.get("/api/reports/export/markdown", headers=hdrs)
         assert r_md.status_code == 200
         assert "NIST SP 800-207" in r_md.text
 
-        r_ic = client.get("/api/reports/incidents/csv")
+        r_ic = client.get("/api/reports/incidents/csv", headers=hdrs)
         assert r_ic.status_code == 200
         assert inc_id in r_ic.text
