@@ -5,7 +5,14 @@ Enables one-click live demonstration of core problem statement requirements.
 from typing import Dict, Any, Callable, Optional
 import time
 from ..auth.idp import IdentityProvider
-from ..auth.tokens import create_access_token, get_session, update_session_trust, revoke_session, ACTIVE_SESSIONS
+from ..auth.tokens import (
+    ACTIVE_SESSIONS,
+    create_access_token,
+    get_sanitized_telemetry_sessions,
+    get_session,
+    revoke_session,
+    update_session_trust,
+)
 from ..posture.evaluator import PostureEvaluator, DeviceTelemetry
 from ..trust.trust_engine import TrustEngine, TrustEvaluationContext
 from ..policy.pdp import PolicyDecisionPoint
@@ -132,7 +139,7 @@ class ScenarioSimulator:
         
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="ACTIVE")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
         
         pdp_decision = self.pdp.evaluate(
             username=username,
@@ -217,7 +224,7 @@ class ScenarioSimulator:
         
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
             
         self.record_audit(
             username=username,
@@ -338,7 +345,7 @@ class ScenarioSimulator:
         
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="QUARANTINED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
             
         self.record_audit(
             username=username,
@@ -439,7 +446,7 @@ class ScenarioSimulator:
         # Degrade active session trust score and require Step-Up MFA
         if session_id:
             update_session_trust(session_id, trust["trust_score"], status="STEP_UP_REQUIRED")
-            self.log_event("SESSIONS_UPDATED", list(ACTIVE_SESSIONS.values()))
+            self.log_event("SESSIONS_UPDATED", get_sanitized_telemetry_sessions())
         
         # Log to official Decision Audit Trail
         self.record_audit(
