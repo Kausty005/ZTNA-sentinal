@@ -187,7 +187,7 @@ export default function SocOverview({ setActiveTab }) {
               ⚡ Interactive Evaluation Simulator
             </h4>
             <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
-              Demonstrate lateral movement breaches, trust score decay, and brute-force mitigation in 1 click for college evaluation.
+              Demonstrate lateral movement breaches, trust score decay, and brute-force mitigation in 1 click.
             </p>
             <button 
               className="btn-primary" 

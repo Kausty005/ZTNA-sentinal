@@ -9,9 +9,9 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3050;
-const BACKEND_HOST = '127.0.0.1';
-const BACKEND_PORT = 8090;
+const PORT = Number(process.env.PORT || 3050);
+const BACKEND_HOST = process.env.ZTNA_BACKEND_HOST || '127.0.0.1';
+const BACKEND_PORT = Number(process.env.ZTNA_BACKEND_PORT || 8090);
 
 const MIME_TYPES = {
   '.html': 'text/html',

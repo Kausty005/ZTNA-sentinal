@@ -1,7 +1,7 @@
-# ZTNA Sentinel 1-Click PowerShell Runner
+﻿# ZTNA Sentinel 1-Click PowerShell Runner
 Write-Host "======================================================================" -ForegroundColor Cyan
 Write-Host "   ZTNA SENTINEL - Zero Trust Network Access Framework" -ForegroundColor White
-Write-Host "   CDAC Sem 5 Cybersecurity Project - Problem Statement 30" -ForegroundColor Yellow
+Write-Host "   NIST SP 800-207 Micro-Segmentation & Continuous Verification" -ForegroundColor Yellow
 Write-Host "======================================================================" -ForegroundColor Cyan
 
 $WorkspaceRoot = $PSScriptRoot
@@ -25,7 +25,8 @@ Write-Host "====================================================================
 
 Start-Process "http://localhost:3050"
 
-Write-Host "`nExecuting automated test suite..." -ForegroundColor Yellow
+Write-Host "`nExecuting automated test suites..." -ForegroundColor Yellow
 python "$WorkspaceRoot\test-scenarios.py"
+python "$WorkspaceRoot\test-microsegmentation.py"
 
 Write-Host "`nServices are running in background. Run 'Stop-Process -Id $($BackendJob.Id), $($DashboardJob.Id)' to terminate." -ForegroundColor Gray

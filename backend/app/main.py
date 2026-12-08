@@ -36,7 +36,9 @@ from .policy.pdp import (
     PolicyValidationError,
     ProtectedPolicyError,
 )
-from .microsegmentation.gateway import MicroSegmentationGateway
+from .microsegmentation.gateway import MicroSegmentationGateway, ZONE_DEFAULT_IPS
+from .microsegmentation.nftables_driver import nft_enforcer
+from .microsegmentation.allowlist import allowlist_manager
 from .siem.detector import siem_detector
 from .workloads import services
 from .simulator.scenarios import ScenarioSimulator
@@ -167,6 +169,10 @@ _SUPPORTED_SIMULATOR_SCENARIOS = {
     "posture_degrade",
     "brute_force",
     "impossible_travel",
+    "behavioral_anomaly",
+    "suspicious_access",
+    "coordinated_attack",
+    "password_spray",
 }
 _QUARANTINE_DEVICE_RE = re.compile(r"^[A-Za-z0-9._:-]{2,64}$")
 _SENSITIVE_TEXT_SCRUB_RE = re.compile(
@@ -642,10 +648,19 @@ async def login(req: LoginRequest, request: Request):
         )
         
     auth_result = IdentityProvider.authenticate(req.username, req.password)
-    
-    # Check threat detector for brute force tracking
-    alert = siem_detector.record_login_attempt(trusted_ip, req.username, auth_result["authenticated"])
+    req_device_id = req.device_telemetry.device_id if req.device_telemetry else None
+
+    # Check threat detector for brute force / spraying tracking
+    alert = siem_detector.record_login_attempt(
+        trusted_ip,
+        req.username,
+        auth_result["authenticated"],
+        country=req.country,
+        device_id=req_device_id,
+    )
     if alert:
+        if siem_detector.is_ip_quarantined(trusted_ip):
+            nft_enforcer.quarantine_ip(trusted_ip, reason=alert["threat_type"])
         await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": alert})
 
     if not auth_result["authenticated"]:
@@ -656,21 +671,36 @@ async def login(req: LoginRequest, request: Request):
             resource="/api/auth/login",
             decision="DENY",
             trust_score=0.0,
-            device_id=req.device_telemetry.device_id if req.device_telemetry else "UNKNOWN",
+            device_id=req_device_id or "UNKNOWN",
             reason=auth_result.get("internal_reason", auth_result["error"]),
             source_ip=trusted_ip
         )
         await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
         raise HTTPException(status_code=401, detail=auth_result["error"])
 
-    # Impossible Travel Check
-    travel_alert = siem_detector.check_impossible_travel(req.username, req.country, trusted_ip)
-    if travel_alert:
-        await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": travel_alert})
-
     # Device Posture Evaluation
     telemetry = req.device_telemetry or DeviceTelemetry(device_id=auth_result["assigned_device_id"])
     posture_result = PostureEvaluator.evaluate(telemetry)
+
+    # Impossible Travel Check
+    travel_alert = siem_detector.check_impossible_travel(
+        req.username, req.country, trusted_ip, device_id=telemetry.device_id
+    )
+    if travel_alert:
+        await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": travel_alert})
+
+    # Behavioral Anomaly Analysis
+    beh_analysis = siem_detector.analyze_behavior(
+        username=req.username,
+        role=auth_result["role"],
+        device_id=telemetry.device_id,
+        source_ip=trusted_ip,
+        country=req.country,
+        resource="/api/auth/login",
+        update_baseline=not bool(travel_alert),
+    )
+    for b_alert in beh_analysis["alerts"]:
+        await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": b_alert})
 
     mfa_required = bool(auth_result["mfa_required"])
     initial_status = "STEP_UP_REQUIRED" if mfa_required else "ACTIVE"
@@ -679,8 +709,8 @@ async def login(req: LoginRequest, request: Request):
         telemetry.device_id in MANAGED_DEVICE_INVENTORY
         and MANAGED_DEVICE_INVENTORY[telemetry.device_id].get("registered", False)
     )
-    login_anomalies: List[str] = []
-    if travel_alert:
+    login_anomalies: List[str] = list(beh_analysis["anomalies_detected"])
+    if travel_alert and "IMPOSSIBLE_TRAVEL" not in login_anomalies:
         login_anomalies.append("IMPOSSIBLE_TRAVEL")
     if siem_detector.is_device_quarantined(telemetry.device_id):
         login_anomalies.append("DEVICE_QUARANTINED")
@@ -1174,6 +1204,7 @@ async def _evaluate_abac_and_trust(
             "trust_score": effective_trust,
         }
     else:
+        _pdp_t0 = time.perf_counter()
         pdp_decision = pdp_engine.evaluate(
             username=username,
             role=role,
@@ -1185,6 +1216,22 @@ async def _evaluate_abac_and_trust(
             source_zone=trusted_zone,
             anomalies=eval_anomalies,
         )
+        ReportGenerator.record_policy_latency((time.perf_counter() - _pdp_t0) * 1000.0)
+
+    siem_access = siem_detector.record_access_event(
+        username=username,
+        role=role,
+        resource=resource_path,
+        decision=pdp_decision["decision"],
+        source_ip=resolved_ip,
+        device_id=device_id,
+        action=action,
+        source_zone=trusted_zone,
+        target_zone=pdp_decision.get("target_zone"),
+        trust_score=effective_trust,
+    )
+    for s_alert in siem_access["alerts"]:
+        await ws_manager.broadcast({"type": "THREAT_ALERT", "payload": s_alert})
 
     if pdp_decision["decision"] == "QUARANTINE":
         update_session_trust(session_id, effective_trust, status="QUARANTINED")
@@ -1604,9 +1651,56 @@ async def delete_policy(
     return {"status": "success", "message": f"Policy {policy_id} deleted successfully"}
 
 # ----------------- SIEM & Threat Intelligence ----------------- #
+class IncidentStatusRequest(BaseModel):
+    status: str
+    actor: str = "SecOps"
+    notes: str = ""
+
 @app.get("/api/siem/alerts")
 async def get_alerts(
     request: Request,
+    limit: int = Query(50, ge=1, le=200),
+    severity: Optional[str] = None,
+    threat_type: Optional[str] = None,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/alerts",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return [
+        _sanitize_siem_alert(alert)
+        for alert in siem_detector.get_alerts(limit=limit, severity=severity, threat_type=threat_type)
+    ]
+
+@app.post("/api/siem/alerts/{alert_id}/acknowledge")
+async def acknowledge_alert(
+    alert_id: str,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/clear-quarantine",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    alert = siem_detector.acknowledge_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found")
+    return {"status": "success", "alert": _sanitize_siem_alert(alert)}
+
+@app.get("/api/siem/incidents")
+async def get_incidents(
+    request: Request,
+    status: Optional[str] = None,
+    severity: Optional[str] = None,
     limit: int = Query(50, ge=1, le=200),
     context: Dict[str, Any] = Depends(get_admin_ztna_context),
     x_source_zone: Optional[str] = Header(None),
@@ -1618,7 +1712,67 @@ async def get_alerts(
         request=request,
         claimed_source_zone=x_source_zone,
     )
-    return [_sanitize_siem_alert(alert) for alert in siem_detector.get_alerts(limit)]
+    return siem_detector.get_incidents(status=status, severity=severity, limit=limit)
+
+@app.get("/api/siem/incidents/{incident_id}")
+async def get_incident_detail(
+    incident_id: str,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/alerts",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    inc = siem_detector.get_incident(incident_id)
+    if not inc:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+    return inc
+
+@app.post("/api/siem/incidents/{incident_id}/status")
+async def update_incident_status(
+    incident_id: str,
+    req: IncidentStatusRequest,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/clear-quarantine",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    try:
+        inc = siem_detector.update_incident_status(
+            incident_id, status=req.status, actor=req.actor, notes=req.notes
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not inc:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+    await ws_manager.broadcast({"type": "INCIDENT_UPDATED", "payload": inc})
+    return {"status": "success", "incident": inc}
+
+@app.get("/api/siem/summary")
+async def get_siem_summary(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/alerts",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return siem_detector.get_threat_summary()
 
 @app.get("/api/siem/quarantined")
 async def get_quarantined(
@@ -1633,10 +1787,10 @@ async def get_quarantined(
         request=request,
         claimed_source_zone=x_source_zone,
     )
-    return {
-        "ips": sorted(siem_detector.quarantined_ips),
-        "devices": sorted(siem_detector.quarantined_devices)
-    }
+    details = siem_detector.get_quarantined_details()
+    details["ips"] = sorted(details["ips"])
+    details["devices"] = sorted(details["devices"])
+    return details
 
 @app.post("/api/siem/clear-quarantine")
 async def clear_quarantine(
@@ -1658,6 +1812,7 @@ async def clear_quarantine(
         or siem_detector.is_device_quarantined(cleaned_entity)
     )
     siem_detector.clear_quarantine(cleaned_entity)
+    nft_enforcer.release_quarantine(cleaned_entity)
 
     session = context["session"]
     evt = log_audit_event(
@@ -1675,6 +1830,7 @@ async def clear_quarantine(
     )
     await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "QUARANTINE_CLEARED", "payload": cleaned_entity})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     return {
         "status": "success",
         "message": f"Quarantine lifted for {cleaned_entity}",
@@ -1786,6 +1942,21 @@ async def get_admin_nodes(
     }
 
 # ----------------- Scenario Simulator Endpoints ----------------- #
+@app.get("/api/simulator/scenarios")
+async def list_simulator_scenarios(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/alerts",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return simulator.list_scenarios()
+
 @app.post("/api/simulator/run/{scenario_id}")
 async def run_scenario(
     scenario_id: str,
@@ -1811,18 +1982,7 @@ async def run_scenario(
     if scenario_id not in _SUPPORTED_SIMULATOR_SCENARIOS:
         raise HTTPException(status_code=404, detail="Unknown simulation scenario identifier")
 
-    if scenario_id == "legitimate":
-        res = simulator.run_legitimate_access(target_username=username)
-    elif scenario_id == "trust_decay":
-        res = simulator.run_trust_decay_simulation(target_username=username)
-    elif scenario_id == "lateral_attack":
-        res = simulator.run_lateral_movement_attack()
-    elif scenario_id == "posture_degrade":
-        res = simulator.run_posture_degradation(target_username=username)
-    elif scenario_id == "brute_force":
-        res = simulator.run_brute_force_attack()
-    else:
-        res = simulator.run_impossible_travel(target_username=username)
+    res = simulator.run_scenario(scenario_id, target_username=username)
 
     session = context["session"]
     evt = log_audit_event(
@@ -1841,6 +2001,7 @@ async def run_scenario(
     await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "SCENARIO_EXECUTED", "payload": res})
     await ws_manager.broadcast({"type": "SESSIONS_UPDATED", "payload": get_sanitized_telemetry_sessions()})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     await ws_manager.broadcast({"type": "STATS_UPDATED", "payload": get_telemetry_metrics()})
     return res
 
@@ -1877,7 +2038,85 @@ async def get_nist_report(
     )
     sanitized_logs = [_sanitize_audit_log_entry(entry) for entry in AUDIT_LOGS]
     sanitized_alerts = [_sanitize_siem_alert(alert) for alert in siem_detector.alerts]
-    return ReportGenerator.generate_nist_compliance_report(sanitized_logs, sanitized_alerts)
+    # Preserve containment metadata safely for internal NIST scoring
+    for s_alert, raw_alert in zip(sanitized_alerts, siem_detector.alerts):
+        if "auto_contained" in raw_alert:
+            s_alert["auto_contained"] = raw_alert["auto_contained"]
+        if "device_id" in raw_alert:
+            s_alert["device_id"] = raw_alert["device_id"]
+    rules = allowlist_manager.list_rules()
+    return ReportGenerator.generate_nist_compliance_report(
+        sanitized_logs,
+        sanitized_alerts,
+        incidents=siem_detector.get_incidents(limit=200),
+        policies=pdp_engine.list_policies(),
+        allowlist_rules=rules,
+        nftables_status=nft_enforcer.get_status(rules),
+        active_sessions=get_sanitized_telemetry_sessions(include_inactive=False),
+        quarantined_ips=list(siem_detector.quarantined_ips),
+        quarantined_devices=list(siem_detector.quarantined_devices),
+        traffic_flows=MicroSegmentationGateway.get_traffic_flows(100),
+    )
+
+@app.get("/api/reports/security-summary")
+async def get_security_summary_report(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/reports/nist",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    sanitized_logs = [_sanitize_audit_log_entry(entry) for entry in AUDIT_LOGS]
+    sanitized_alerts = [_sanitize_siem_alert(alert) for alert in siem_detector.alerts]
+    return ReportGenerator.generate_security_summary_report(
+        sanitized_logs,
+        sanitized_alerts,
+        incidents=siem_detector.get_incidents(limit=200),
+        quarantine_details=siem_detector.get_quarantined_details(),
+        traffic_flows=MicroSegmentationGateway.get_traffic_flows(100),
+    )
+
+@app.get("/api/reports/export/markdown")
+async def export_markdown_report(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/reports/logs/csv",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    sanitized_logs = [_sanitize_audit_log_entry(entry) for entry in AUDIT_LOGS]
+    sanitized_alerts = [_sanitize_siem_alert(alert) for alert in siem_detector.alerts]
+    rules = allowlist_manager.list_rules()
+    md = ReportGenerator.generate_markdown_report(
+        sanitized_logs,
+        sanitized_alerts,
+        incidents=siem_detector.get_incidents(limit=200),
+        policies=pdp_engine.list_policies(),
+        allowlist_rules=rules,
+        nftables_status=nft_enforcer.get_status(rules),
+        active_sessions=get_sanitized_telemetry_sessions(include_inactive=False),
+        quarantined_ips=list(siem_detector.quarantined_ips),
+        quarantined_devices=list(siem_detector.quarantined_devices),
+        traffic_flows=MicroSegmentationGateway.get_traffic_flows(100),
+    )
+    return PlainTextResponse(
+        content=md,
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": "attachment; filename=ztna_security_report.md",
+            "Cache-Control": "no-store",
+        },
+    )
 
 @app.get("/api/reports/logs/csv")
 async def export_csv_logs(
@@ -1902,6 +2141,40 @@ async def export_csv_logs(
             "Cache-Control": "no-store",
         },
     )
+
+@app.get("/api/reports/incidents/csv")
+async def export_incidents_csv(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/reports/logs/csv",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    csv_data = ReportGenerator.generate_incidents_csv(siem_detector.get_incidents(limit=500))
+    return PlainTextResponse(
+        content=csv_data,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=ztna_incidents.csv",
+            "Cache-Control": "no-store",
+        },
+    )
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "ztna-controller",
+        "version": "2.0.0",
+        "pdp_engine": "ACTIVE",
+        "nftables_mode": nft_enforcer.mode,
+        "zones_configured": len(NETWORK_ZONES),
+    }
 
 def get_telemetry_metrics():
     total = len(AUDIT_LOGS)

@@ -1,0 +1,109 @@
+{
+  "default_verdict": "DENY",
+  "rules": [
+    {
+      "id": "AL-001",
+      "name": "DMZ Public Egress & Portal",
+      "source_zone": "*",
+      "dest_zone": "DMZ_PUBLIC",
+      "protocol": "TCP",
+      "ports": [80, 443, 3050, 8000, 8090],
+      "requires_ztna_token": false,
+      "min_trust": 0,
+      "allowed_roles": ["*"],
+      "enabled": true,
+      "description": "Permits controlled access to public DMZ ingress and SOC dashboard endpoints"
+    },
+    {
+      "id": "AL-002",
+      "name": "Brokered Corporate to HR Zone",
+      "source_zone": "USER_CORPORATE",
+      "dest_zone": "HR_ZONE",
+      "protocol": "TCP",
+      "ports": [443, 8000, 8090],
+      "requires_ztna_token": true,
+      "min_trust": 60,
+      "allowed_roles": ["EMPLOYEE", "HR", "ADMIN"],
+      "enabled": true,
+      "description": "Allows brokered ZTNA HTTPS/API traffic to HR directory and payroll services"
+    },
+    {
+      "id": "AL-003",
+      "name": "Brokered Corporate to Finance Zone",
+      "source_zone": "USER_CORPORATE",
+      "dest_zone": "FINANCE_ZONE",
+      "protocol": "TCP",
+      "ports": [443, 8000, 8090],
+      "requires_ztna_token": true,
+      "min_trust": 80,
+      "allowed_roles": ["FINANCE", "ADMIN"],
+      "enabled": true,
+      "description": "Allows high-trust Finance/Admin sessions to reach Treasury APIs; blocks direct DB ports"
+    },
+    {
+      "id": "AL-004",
+      "name": "Brokered Corporate to Admin Core",
+      "source_zone": "USER_CORPORATE",
+      "dest_zone": "ADMIN_CORE",
+      "protocol": "TCP",
+      "ports": [443, 8000, 8090],
+      "requires_ztna_token": true,
+      "min_trust": 90,
+      "allowed_roles": ["ADMIN"],
+      "enabled": true,
+      "description": "Allows verified SecOps Admin sessions to reach Admin Core control plane"
+    },
+    {
+      "id": "AL-005",
+      "name": "Intra-Zone HR Service Mesh",
+      "source_zone": "HR_ZONE",
+      "dest_zone": "HR_ZONE",
+      "protocol": "TCP",
+      "ports": [443, 5432, 8000],
+      "requires_ztna_token": false,
+      "min_trust": 50,
+      "allowed_roles": ["HR", "ADMIN"],
+      "enabled": true,
+      "description": "Permits internal HR microservice communication on authorized ports"
+    },
+    {
+      "id": "AL-006",
+      "name": "Intra-Zone Finance Ledger Mesh",
+      "source_zone": "FINANCE_ZONE",
+      "dest_zone": "FINANCE_ZONE",
+      "protocol": "TCP",
+      "ports": [443, 5432, 8000],
+      "requires_ztna_token": false,
+      "min_trust": 70,
+      "allowed_roles": ["FINANCE", "ADMIN"],
+      "enabled": true,
+      "description": "Permits internal Finance tier communication between ledger API and treasury DB"
+    },
+    {
+      "id": "AL-007",
+      "name": "Intra-Zone Corporate Endpoints",
+      "source_zone": "USER_CORPORATE",
+      "dest_zone": "USER_CORPORATE",
+      "protocol": "TCP",
+      "ports": [443, 8000, 8090],
+      "requires_ztna_token": false,
+      "min_trust": 40,
+      "allowed_roles": ["EMPLOYEE", "HR", "FINANCE", "ADMIN"],
+      "enabled": true,
+      "description": "Permits controlled corporate agent communication; blocks SMB/RDP peer-to-peer lateral scans"
+    },
+    {
+      "id": "AL-008",
+      "name": "Admin Core Telemetry & Orchestration",
+      "source_zone": "ADMIN_CORE",
+      "dest_zone": "*",
+      "protocol": "TCP",
+      "ports": [443, 8000, 8090, 9100],
+      "requires_ztna_token": true,
+      "min_trust": 90,
+      "allowed_roles": ["ADMIN"],
+      "enabled": true,
+      "description": "Allows Admin Core controller and SIEM collectors to poll telemetry across zones"
+    }
+  ]
+}

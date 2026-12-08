@@ -1,6 +1,6 @@
 """
-Automated CLI Test & Validation Suite for ZTNA Framework.
-Validates all requirements of CDAC Problem Statement 30.
+Automated CLI Test & Validation Suite for ZTNA Sentinel Framework.
+Validates end-to-end NIST SP 800-207 Zero Trust capabilities.
 """
 import requests
 import time
@@ -23,8 +23,8 @@ def log_test(name, passed, details=""):
 
 def run_tests():
     print("=" * 70)
-    print("Zero Trust Network Access (ZTNA) Framework - Test Suite")
-    print("CDAC Problem Statement 30 Validation")
+    print("Zero Trust Network Access (ZTNA) Framework - Core Validation Suite")
+    print("NIST SP 800-207 Continuous Enforcement Verification")
     print("=" * 70)
 
     # 1. Health & Initial State
