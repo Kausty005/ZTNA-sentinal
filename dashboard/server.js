@@ -9,9 +9,20 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3050;
-const BACKEND_HOST = '127.0.0.1';
-const BACKEND_PORT = 8090;
+const parsePort = (rawValue, fallbackPort) => {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return fallbackPort;
+  }
+  const parsed = Number.parseInt(String(rawValue).trim(), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    return fallbackPort;
+  }
+  return parsed;
+};
+
+const PORT = parsePort(process.env.PORT, 3050);
+const BACKEND_HOST = (process.env.BACKEND_HOST || '127.0.0.1').trim() || '127.0.0.1';
+const BACKEND_PORT = parsePort(process.env.BACKEND_PORT, 8090);
 
 const MIME_TYPES = {
   '.html': 'text/html',
@@ -84,51 +95,127 @@ const server = http.createServer((req, res) => {
 });
 
 // Proxy WebSocket upgrade
+const writeUpgradeHttpError = (socket, statusCode, statusMessage) => {
+  if (!socket || socket.destroyed || !socket.writable) return;
+  const safeCode = Number.isInteger(statusCode) ? statusCode : 502;
+  const safeReason = String(statusMessage || 'Bad Gateway').replace(/[\r\n]/g, ' ').slice(0, 64);
+  try {
+    socket.write(
+      `HTTP/1.1 ${safeCode} ${safeReason}\r\n` +
+      `Connection: close\r\n` +
+      `Cache-Control: no-store\r\n` +
+      `Content-Length: 0\r\n\r\n`
+    );
+  } catch {}
+  try {
+    socket.end();
+  } catch {
+    try { socket.destroy(); } catch {}
+  }
+};
+
+const sanitizeHttpHeaderPart = (val) => String(val ?? '').replace(/[\r\n]/g, '');
+
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
 
-  if (req.url.startsWith('/ws')) {
-    const proxyHeaders = { ...req.headers };
-    proxyHeaders.host = `${BACKEND_HOST}:${BACKEND_PORT}`;
+  const requestPath = (req.url || '').split('?')[0];
+  if (!requestPath.startsWith('/ws')) {
+    writeUpgradeHttpError(socket, 404, 'Not Found');
+    return;
+  }
 
-    const proxyReq = http.request({
-      hostname: BACKEND_HOST,
-      port: BACKEND_PORT,
-      path: req.url,
-      headers: proxyHeaders,
-      method: 'GET'
+  let settled = false;
+  const proxyHeaders = { ...req.headers };
+  proxyHeaders.host = `${BACKEND_HOST}:${BACKEND_PORT}`;
+
+  const proxyReq = http.request({
+    hostname: BACKEND_HOST,
+    port: BACKEND_PORT,
+    path: req.url,
+    headers: proxyHeaders,
+    method: 'GET'
+  });
+
+  proxyReq.setTimeout(10000, () => {
+    if (settled) return;
+    settled = true;
+    writeUpgradeHttpError(socket, 504, 'Gateway Timeout');
+    proxyReq.destroy();
+  });
+
+  // Upstream rejected upgrade with HTTP response (e.g., 401/403 before websocket.accept())
+  proxyReq.on('response', (proxyRes) => {
+    proxyRes.resume();
+    if (settled) return;
+    settled = true;
+    proxyReq.setTimeout(0);
+    const statusCode = proxyRes.statusCode && proxyRes.statusCode >= 400 ? proxyRes.statusCode : 403;
+    const statusMessage = proxyRes.statusMessage || 'Forbidden';
+    writeUpgradeHttpError(socket, statusCode, statusMessage);
+  });
+
+  proxyReq.on('upgrade', (proxyRes, backendSocket, backendHead) => {
+    if (settled) {
+      try { backendSocket.destroy(); } catch {}
+      return;
+    }
+    settled = true;
+    proxyReq.setTimeout(0);
+
+    const teardown = () => {
+      try { if (!backendSocket.destroyed) backendSocket.destroy(); } catch {}
+      try { if (!socket.destroyed) socket.destroy(); } catch {}
+    };
+    backendSocket.on('error', teardown);
+    socket.on('error', teardown);
+    backendSocket.on('close', () => {
+      try { if (!socket.destroyed) socket.end(); } catch {}
+    });
+    socket.on('close', () => {
+      try { if (!backendSocket.destroyed) backendSocket.end(); } catch {}
     });
 
-    proxyReq.on('upgrade', (proxyRes, backendSocket, backendHead) => {
-      backendSocket.on('error', () => {});
-      socket.on('error', () => {});
+    if (socket.destroyed || !socket.writable) {
+      teardown();
+      return;
+    }
 
-      let responseHeaders = `HTTP/1.1 101 Switching Protocols\r\n`;
-      for (const [key, value] of Object.entries(proxyRes.headers)) {
-        responseHeaders += `${key}: ${value}\r\n`;
+    let responseHeaders = 'HTTP/1.1 101 Switching Protocols\r\n';
+    for (const [key, value] of Object.entries(proxyRes.headers || {})) {
+      const safeKey = sanitizeHttpHeaderPart(key);
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          responseHeaders += `${safeKey}: ${sanitizeHttpHeaderPart(item)}\r\n`;
+        }
+      } else if (value !== undefined) {
+        responseHeaders += `${safeKey}: ${sanitizeHttpHeaderPart(value)}\r\n`;
       }
-      responseHeaders += `\r\n`;
-      socket.write(responseHeaders);
+    }
+    responseHeaders += '\r\n';
 
+    try {
+      socket.write(responseHeaders);
       if (backendHead && backendHead.length) {
         socket.write(backendHead);
       }
       if (head && head.length) {
         backendSocket.write(head);
       }
-
       backendSocket.pipe(socket);
       socket.pipe(backendSocket);
-    });
+    } catch {
+      teardown();
+    }
+  });
 
-    proxyReq.on('error', () => {
-      socket.destroy();
-    });
+  proxyReq.on('error', () => {
+    if (settled) return;
+    settled = true;
+    writeUpgradeHttpError(socket, 502, 'Bad Gateway');
+  });
 
-    proxyReq.end();
-  } else {
-    socket.destroy();
-  }
+  proxyReq.end();
 });
 
 server.on('clientError', (err, socket) => {
@@ -136,7 +223,7 @@ server.on('clientError', (err, socket) => {
 });
 
 process.on('uncaughtException', (err) => {
-  console.warn('Recovered from exception:', err.message);
+  console.warn('Recovered from exception:', err && err.name ? err.name : 'Error');
 });
 
 server.listen(PORT, '0.0.0.0', () => {

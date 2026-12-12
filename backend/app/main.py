@@ -1316,29 +1316,90 @@ async def evaluate_access_request(
 
 # ----------------- Micro-segmentation & Network Endpoints ----------------- #
 @app.get("/api/network/zones")
-def get_zones():
+async def get_zones(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/zones",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
     return MicroSegmentationGateway.get_zone_topology()
 
 @app.get("/api/network/flows")
-def get_flows(limit: int = 50):
+async def get_flows(
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/flows",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
     return MicroSegmentationGateway.get_traffic_flows(limit)
 
 @app.post("/api/network/simulate-flow")
 async def simulate_flow(
+    request: Request,
     source_zone: str = Query("USER_CORPORATE"),
     dest_zone: str = Query("FINANCE_ZONE"),
     has_token: bool = Query(False),
-    trust_score: float = Query(0.0)
+    trust_score: float = Query(0.0, ge=0.0, le=100.0),
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
 ):
+    if not _is_simulator_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Security simulator is disabled in the current environment",
+        )
+
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/simulate-flow",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+
+    norm_source_zone = source_zone.strip() if isinstance(source_zone, str) else ""
+    norm_dest_zone = dest_zone.strip() if isinstance(dest_zone, str) else ""
+    if norm_source_zone not in NETWORK_ZONES or norm_dest_zone not in NETWORK_ZONES:
+        raise HTTPException(status_code=400, detail="Invalid source or destination network zone")
+
     flow = MicroSegmentationGateway.inspect_flow(
-        source_zone=source_zone,
-        dest_zone=dest_zone,
+        source_zone=norm_source_zone,
+        dest_zone=norm_dest_zone,
         source_ip="10.0.2.77",
         dest_ip="10.0.4.10",
         port=443,
         has_ztna_token=has_token,
-        trust_score=trust_score
+        trust_score=trust_score,
     )
+
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource="/api/network/simulate-flow",
+        decision="ALLOW",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"SIMULATE_FLOW executed by {context['username']}: {norm_source_zone} -> {norm_dest_zone}",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="POST",
+        session_id=session["session_id"],
+        policy_id="POL-SIM-002",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": flow})
     return flow
 

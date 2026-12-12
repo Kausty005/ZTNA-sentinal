@@ -122,76 +122,834 @@ const Flame = (props) => (
 // ==========================================
 const ZtnaContext = createContext();
 
-const ZtnaProvider = ({ children }) => {
+const shouldClearSessionOnMfaResponse = (status, detail) => {
+  if (status !== 401) return false;
+  const normalized = typeof detail === 'string' ? detail.trim() : '';
+  return normalized !== 'Invalid MFA verification code';
+};
+
+const SUPPORTED_NETWORK_ZONES = ['DMZ_PUBLIC', 'USER_CORPORATE', 'HR_ZONE', 'FINANCE_ZONE', 'ADMIN_CORE'];
+const SUPPORTED_SIMULATOR_SCENARIOS = [
+  'legitimate',
+  'trust_decay',
+  'lateral_attack',
+  'posture_degrade',
+  'brute_force',
+  'impossible_travel',
+];
+const SUPPORTED_POLICY_ACTIONS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const SUPPORTED_POLICY_ROLES = ['*', 'ADMIN', 'FINANCE', 'HR', 'EMPLOYEE', 'GUEST'];
+const SUPPORTED_POLICY_SENSITIVITIES = ['PUBLIC', 'INTERNAL', 'RESTRICTED', 'CONFIDENTIAL', 'CRITICAL', 'TOP_SECRET'];
+
+const formatApiErrorDetail = (data, fallbackMessage) => {
+  if (data && typeof data === 'object') {
+    if (typeof data.detail === 'string' && data.detail.trim()) {
+      return data.detail.trim();
+    }
+    if (Array.isArray(data.detail) && data.detail.length > 0) {
+      const formatted = data.detail
+        .map(item => (item && typeof item === 'object' ? item.msg || JSON.stringify(item) : String(item)))
+        .filter(Boolean)
+        .join('; ');
+      if (formatted) return formatted;
+    }
+    if (typeof data.message === 'string' && data.message.trim()) {
+      return data.message.trim();
+    }
+    if (typeof data.error === 'string' && data.error.trim()) {
+      return data.error.trim();
+    }
+  }
+  return fallbackMessage;
+};
+
+const isValidIpv4 = (value) => {
+  const parts = value.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255 && !(part.length > 1 && part.startsWith('0')));
+};
+
+const isValidIpv6Basic = (value) => {
+  if (!value.includes(':') || !/^[0-9A-Fa-f:]+$/.test(value)) return false;
+  const doubleColonCount = value.split('::').length - 1;
+  if (doubleColonCount > 1) return false;
+  const segments = value.split(':').filter(seg => seg.length > 0);
+  if (segments.some(seg => seg.length > 4)) return false;
+  if (doubleColonCount === 0) return value.split(':').length === 8;
+  return segments.length <= 7;
+};
+
+const validateQuarantineEntity = (rawEntity) => {
+  if (typeof rawEntity !== 'string') {
+    return { ok: false, error: 'Quarantine entity must be an IP address or device identifier.' };
+  }
+  const cleaned = rawEntity.trim();
+  if (!cleaned || cleaned.length > 128) {
+    return { ok: false, error: 'Quarantine entity must be between 1 and 128 characters.' };
+  }
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned.charCodeAt(i) < 32) {
+      return { ok: false, error: 'Invalid control characters in quarantine entity identifier.' };
+    }
+  }
+  if (isValidIpv4(cleaned) || isValidIpv6Basic(cleaned) || /^[A-Za-z0-9._:-]{2,64}$/.test(cleaned)) {
+    return { ok: true, entity: cleaned };
+  }
+  return { ok: false, error: 'Invalid quarantine entity identifier. Enter a valid IPv4/IPv6 address or device ID.' };
+};
+
+const validatePolicyPayload = (form) => {
+  const id = typeof form?.id === 'string' ? form.id.trim() : '';
+  if (!/^POL-[A-Za-z0-9_-]{2,32}$/.test(id)) {
+    return { ok: false, error: "Policy ID must match pattern 'POL-<2..32 chars>' (letters, digits, '_' or '-')." };
+  }
+  const rawResource = typeof form?.resource === 'string' ? form.resource.trim() : '';
+  if (!rawResource || /\s/.test(rawResource)) {
+    return { ok: false, error: 'Target resource URI must be non-empty without whitespace.' };
+  }
+  if (rawResource.includes('?') || rawResource.includes('#') || rawResource.includes('..')) {
+    return { ok: false, error: 'Target resource cannot contain ?, #, or path traversal sequences.' };
+  }
+  const normalizedResource = rawResource === '/' ? '/' : rawResource.replace(/\/+$/, '');
+  if ((!normalizedResource.startsWith('/api/') && normalizedResource !== '/ws/telemetry') || normalizedResource === '/api' || normalizedResource === '/api/*') {
+    return { ok: false, error: "Target resource must start with '/api/' (or equal '/ws/telemetry') and specify a concrete path." };
+  }
+  if (normalizedResource.includes('*') && !normalizedResource.endsWith('/*')) {
+    return { ok: false, error: "Wildcard '*' is only permitted as a trailing '/*' segment." };
+  }
+
+  const zone = typeof form?.zone === 'string' ? form.zone.trim() : '';
+  if (!SUPPORTED_NETWORK_ZONES.includes(zone)) {
+    return { ok: false, error: `Invalid target micro-segment zone '${zone}'.` };
+  }
+
+  const effect = String(form?.effect || 'ALLOW').trim().toUpperCase();
+  if (!['ALLOW', 'DENY'].includes(effect)) {
+    return { ok: false, error: "Policy effect must be 'ALLOW' or 'DENY'." };
+  }
+
+  const actions = Array.isArray(form?.allowed_actions)
+    ? form.allowed_actions.map(a => String(a).trim().toUpperCase()).filter(a => SUPPORTED_POLICY_ACTIONS.includes(a))
+    : [];
+  if (actions.length === 0) {
+    return { ok: false, error: 'Select at least one allowed HTTP action (e.g., GET or POST).' };
+  }
+
+  const minTrust = Number(form?.min_trust);
+  if (typeof form?.min_trust === 'boolean' || !Number.isFinite(minTrust) || minTrust < 0 || minTrust > 100) {
+    return { ok: false, error: 'Minimum trust score must be a number between 0 and 100.' };
+  }
+
+  const roles = Array.isArray(form?.required_roles)
+    ? form.required_roles.map(r => String(r).trim()).filter(r => SUPPORTED_POLICY_ROLES.includes(r))
+    : [];
+  if (roles.length === 0) {
+    return { ok: false, error: 'Select at least one required role.' };
+  }
+  if (effect === 'ALLOW' && roles.includes('*') && zone !== 'DMZ_PUBLIC') {
+    return { ok: false, error: "Wildcard role '*' is not permitted on internal ALLOW policies outside DMZ_PUBLIC." };
+  }
+
+  const sensitivity = String(form?.sensitivity || 'CONFIDENTIAL').trim().toUpperCase();
+  if (!SUPPORTED_POLICY_SENSITIVITIES.includes(sensitivity)) {
+    return { ok: false, error: `Invalid sensitivity level '${sensitivity}'.` };
+  }
+
+  return {
+    ok: true,
+    payload: {
+      id,
+      resource: normalizedResource,
+      zone,
+      effect,
+      allowed_actions: [...new Set(actions)],
+      min_trust: minTrust,
+      required_roles: [...new Set(roles)],
+      require_mfa: Boolean(form?.require_mfa),
+      require_compliant_device: Boolean(form?.require_compliant_device),
+      sensitivity,
+      description: typeof form?.description === 'string' ? form.description.trim() : '',
+    }
+  };
+};
+
+const validateNistReportPayload = (data) => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return false;
+  }
+  if (typeof data.report_id !== 'string' || !data.report_id.trim()) {
+    return false;
+  }
+  if (typeof data.generated_at !== 'string' || !data.generated_at.trim()) {
+    return false;
+  }
+  if (typeof data.overall_compliance_percentage !== 'number' || !Number.isFinite(data.overall_compliance_percentage)) {
+    return false;
+  }
+  if (!data.telemetry_summary || typeof data.telemetry_summary !== 'object' || Array.isArray(data.telemetry_summary)) {
+    return false;
+  }
+  if (!Array.isArray(data.nist_tenets)) {
+    return false;
+  }
+  return true;
+};
+
+const extractCsvFilenameFromHeaders = (headers, fallback = 'ztna_audit_logs.csv') => {
+  try {
+    const disposition = headers && typeof headers.get === 'function' ? headers.get('Content-Disposition') : '';
+    if (!disposition || typeof disposition !== 'string') return fallback;
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?/i);
+    if (!match || !match[1]) return fallback;
+    const rawName = decodeURIComponent(match[1].trim()).replace(/[/\\]/g, '_');
+    const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, '_');
+    if (!safeName || safeName === '.' || safeName === '..') return fallback;
+    return safeName.toLowerCase().endsWith('.csv') ? safeName : `${safeName}.csv`;
+  } catch (e) {
+    return fallback;
+  }
+};
+
+const WS_TICKET_SUBPROTOCOL = 'ztna-ticket';
+const MAX_WS_RECONNECT_ATTEMPTS = 6;
+
+const computeWsReconnectDelayMs = (attempt, baseMs = 1000, maxMs = 30000) => {
+  const exp = Math.max(0, Number(attempt) || 0);
+  return Math.min(maxMs, baseMs * Math.pow(2, exp));
+};
+
+const shouldStopWsReconnect = ({ cancelled, intentionallyClosed, closeCode, session, attempt }) => {
+  if (cancelled || intentionallyClosed) return true;
+  if (!session || !session.token || session.role !== 'ADMIN' || session.sessionStatus !== 'ACTIVE') return true;
+  if (closeCode === 1008) return true;
+  if ((Number(attempt) || 0) >= MAX_WS_RECONNECT_ATTEMPTS) return true;
+  return false;
+};
+
+const isValidWsTicketPayload = (data) => (
+  Boolean(data && typeof data === 'object' && !Array.isArray(data) && typeof data.ticket === 'string' && data.ticket.trim().length > 0 && !/[\s,]/.test(data.ticket))
+);
+
+const validateWsMessageEnvelope = (msg) => (
+  Boolean(msg && typeof msg === 'object' && !Array.isArray(msg) && typeof msg.type === 'string' && msg.type.length > 0)
+);
+
+const isSafeCsvContentType = (contentTypeHeader) => {
+  const ct = typeof contentTypeHeader === 'string' ? contentTypeHeader.toLowerCase().split(';')[0].trim() : '';
+  if (!ct) return true;
+  return ct === 'text/csv' || ct === 'application/csv' || ct === 'text/plain';
+};
+
+const INITIAL_SOC_STATS = {
+  total_requests: 0,
+  allowed_requests: 0,
+  blocked_attacks: 0,
+  active_sessions: 0,
+  avg_trust_score: 0.0,
+  active_alerts_count: 0,
+  quarantined_count: 0
+};
+
+const INITIAL_NETWORK_TOPOLOGY = {
+  zones: [],
+  total_flows_inspected: 0,
+  blocked_lateral_attempts: 0
+};
+
+const ZtnaProvider = ({ children, socActive = true }) => {
+  const readStoredAuthSession = () => {
+    try {
+      const raw = window.sessionStorage.getItem('ztna_auth_session');
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const initialStoredSession = readStoredAuthSession();
   const [connected, setConnected] = useState(false);
-  const [stats, setStats] = useState({
-    total_requests: 0,
-    allowed_requests: 0,
-    blocked_attacks: 0,
-    active_sessions: 0,
-    avg_trust_score: 100.0,
-    active_alerts_count: 0,
-    quarantined_count: 0
-  });
+  const [stats, setStats] = useState(INITIAL_SOC_STATS);
   const [auditLogs, setAuditLogs] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [threatAlerts, setThreatAlerts] = useState([]);
   const [trafficFlows, setTrafficFlows] = useState([]);
+  const [networkTopology, setNetworkTopology] = useState(INITIAL_NETWORK_TOPOLOGY);
   const [policies, setPolicies] = useState([]);
   const [quarantined, setQuarantined] = useState({ ips: [], devices: [] });
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
   const [scenarioRunning, setScenarioRunning] = useState(false);
   const [lastScenarioResult, setLastScenarioResult] = useState(null);
-  
+  const [clearingQuarantine, setClearingQuarantine] = useState(false);
+  const [quarantineActionState, setQuarantineActionState] = useState({ status: 'idle', message: '', entity: '', cleared: null });
+  const [authSession, setAuthSessionState] = useState(initialStoredSession);
+  const [validatingAuth, setValidatingAuth] = useState(() => Boolean(initialStoredSession && initialStoredSession.token));
+  const [authError, setAuthError] = useState('');
+  const [endpointErrors, setEndpointErrors] = useState({});
+
+  const authSessionRef = useRef(initialStoredSession);
   const wsRef = useRef(null);
+  const wsReconnectTimerRef = useRef(null);
+  const wsClosingRef = useRef(false);
+  const pollingInFlightRef = useRef(false);
+  const pollGenerationRef = useRef(0);
+  const hasLoadedTelemetryRef = useRef(false);
+  const scenarioRunningRef = useRef(false);
+  const clearingQuarantineRef = useRef(false);
+  const wsConnectingRef = useRef(false);
+  const wsReconnectAttemptRef = useRef(0);
+
+  const isSocAuthenticated = Boolean(
+    !validatingAuth &&
+    authSession &&
+    authSession.token &&
+    authSession.role === 'ADMIN' &&
+    authSession.sessionStatus === 'ACTIVE'
+  );
+
+  const persistSessionStorage = (sessionObj) => {
+    try {
+      if (sessionObj) {
+        window.sessionStorage.setItem('ztna_auth_session', JSON.stringify(sessionObj));
+      } else {
+        window.sessionStorage.removeItem('ztna_auth_session');
+      }
+    } catch (e) {}
+  };
+
+  const setAuthSession = (nextSession) => {
+    authSessionRef.current = nextSession;
+    setAuthSessionState(nextSession);
+    persistSessionStorage(nextSession);
+    if (nextSession) {
+      setAuthError('');
+    }
+  };
+
+  const updateAuthToken = (newAccessToken, sessionStatus = 'ACTIVE', trustScore = null) => {
+    if (!newAccessToken) return;
+    const prev = authSessionRef.current;
+    if (!prev) return;
+    const updated = {
+      ...prev,
+      token: newAccessToken,
+      sessionStatus: sessionStatus || prev.sessionStatus,
+      ...(trustScore !== null && trustScore !== undefined ? { trustScore } : {}),
+    };
+    authSessionRef.current = updated;
+    setAuthSessionState(updated);
+    persistSessionStorage(updated);
+  };
+
+  const closeWebSocket = () => {
+    wsClosingRef.current = true;
+    wsConnectingRef.current = false;
+    wsReconnectAttemptRef.current = 0;
+    if (wsReconnectTimerRef.current) {
+      clearTimeout(wsReconnectTimerRef.current);
+      wsReconnectTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        wsRef.current.close(1000, 'Client closed connection');
+      } catch (e) {}
+      wsRef.current = null;
+    }
+    setConnected(false);
+  };
+
+  const resetSocTelemetryState = () => {
+    setStats(INITIAL_SOC_STATS);
+    setAuditLogs([]);
+    setActiveSessions([]);
+    setThreatAlerts([]);
+    setTrafficFlows([]);
+    setNetworkTopology(INITIAL_NETWORK_TOPOLOGY);
+    setPolicies([]);
+    setQuarantined({ ips: [], devices: [] });
+    setLastScenarioResult(null);
+    setQuarantineActionState({ status: 'idle', message: '', entity: '', cleared: null });
+    setClearingQuarantine(false);
+    clearingQuarantineRef.current = false;
+    setScenarioRunning(false);
+    scenarioRunningRef.current = false;
+    setEndpointErrors({});
+    setTelemetryLoading(false);
+    hasLoadedTelemetryRef.current = false;
+  };
+
+  const clearAuthSession = (reason = '') => {
+    pollGenerationRef.current += 1;
+    pollingInFlightRef.current = false;
+    closeWebSocket();
+    resetSocTelemetryState();
+    authSessionRef.current = null;
+    setAuthSessionState(null);
+    persistSessionStorage(null);
+    setValidatingAuth(false);
+    if (typeof reason === 'string' && reason) {
+      setAuthError(reason);
+    }
+  };
+
+  const recordEndpointError = (key, message) => {
+    setEndpointErrors(prev => {
+      if (prev[key] === message) return prev;
+      return { ...prev, [key]: message };
+    });
+  };
+
+  const clearEndpointError = (key) => {
+    setEndpointErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const authFetch = async (url, options = {}) => {
+    const session = authSessionRef.current;
+    if (!session || !session.token) {
+      throw new Error('Authentication required for protected SOC request.');
+    }
+
+    const headers = new Headers(options.headers || {});
+    headers.set('Authorization', `Bearer ${session.token}`);
+    if (session.deviceId && !headers.has('X-Device-Id')) {
+      headers.set('X-Device-Id', session.deviceId);
+    }
+
+    const { preserveAuthOn401, ...fetchOptions } = options;
+    const res = await fetch(url, { ...fetchOptions, headers });
+
+    if (res.status === 401 && !preserveAuthOn401) {
+      let detail = 'Your SOC session has expired or was revoked. Please sign in again.';
+      try {
+        const errData = await res.clone().json();
+        if (errData && typeof errData.detail === 'string') {
+          detail = errData.detail;
+        }
+      } catch (e) {}
+      clearAuthSession(detail);
+    }
+
+    return res;
+  };
+
+  const readErrorDetail = async (res, fallbackMessage) => {
+    try {
+      const data = await res.clone().json();
+      return formatApiErrorDetail(data, fallbackMessage);
+    } catch (e) {}
+    return fallbackMessage;
+  };
+
+  useEffect(() => {
+    let active = true;
+    const validateStoredSession = async () => {
+      const stored = authSessionRef.current;
+      if (!stored || !stored.token) {
+        if (active) setValidatingAuth(false);
+        return;
+      }
+      if (stored.role !== 'ADMIN' || stored.sessionStatus !== 'ACTIVE') {
+        if (active) clearAuthSession('');
+        return;
+      }
+      try {
+        const headers = { 'Authorization': `Bearer ${stored.token}` };
+        if (stored.deviceId) {
+          headers['X-Device-Id'] = stored.deviceId;
+        }
+        const res = await fetch('/api/auth/me', { headers });
+        if (!active) return;
+        if (!res.ok) {
+          const detail = await readErrorDetail(res, 'Stored SOC session is no longer valid. Please sign in again.');
+          clearAuthSession(detail);
+          return;
+        }
+        const profile = await res.json();
+        if (!active) return;
+        if (!profile || profile.role !== 'ADMIN') {
+          clearAuthSession('SOC Admin access requires an ADMIN account.');
+          return;
+        }
+        setAuthSession({
+          ...stored,
+          username: profile.username || stored.username,
+          name: profile.name || stored.name,
+          role: profile.role,
+          deviceId: profile.assigned_device_id || stored.deviceId,
+          sessionStatus: 'ACTIVE',
+        });
+        setValidatingAuth(false);
+      } catch (err) {
+        if (active) {
+          clearAuthSession('Unable to verify stored SOC session with backend.');
+        }
+      }
+    };
+
+    validateStoredSession();
+    return () => { active = false; };
+  }, []);
+
+  const loginAdmin = async ({ username, password }) => {
+    setAuthError('');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: (username || '').trim(),
+          password: password || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = (data && typeof data.detail === 'string' && data.detail) || `Login failed (${res.status})`;
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const authInfo = data.auth || {};
+      const tokenInfo = data.token || {};
+      const role = authInfo.role;
+
+      if (role !== 'ADMIN') {
+        if (tokenInfo.access_token) {
+          try {
+            const logoutHeaders = { 'Authorization': `Bearer ${tokenInfo.access_token}` };
+            if (authInfo.assigned_device_id) {
+              logoutHeaders['X-Device-Id'] = authInfo.assigned_device_id;
+            }
+            await fetch('/api/auth/logout', { method: 'POST', headers: logoutHeaders });
+          } catch (e) {}
+        }
+        const deniedMsg = `Access denied for role "${role || 'UNKNOWN'}". SOC Admin portal requires an ADMIN account.`;
+        setAuthError(deniedMsg);
+        return { ok: false, error: deniedMsg };
+      }
+
+      const nextStatus = data.session_status || (data.mfa_required ? 'STEP_UP_REQUIRED' : 'ACTIVE');
+      const nextSession = {
+        token: tokenInfo.access_token,
+        sessionId: tokenInfo.session_id,
+        expiresIn: tokenInfo.expires_in,
+        trustScore: tokenInfo.initial_trust_score ?? data.trust?.score ?? null,
+        username: authInfo.username,
+        name: authInfo.name,
+        role: authInfo.role,
+        deviceId: authInfo.assigned_device_id || null,
+        sessionStatus: nextStatus,
+        mfaRequired: Boolean(data.mfa_required),
+      };
+
+      setValidatingAuth(false);
+      setAuthSession(nextSession);
+      return { ok: true, sessionStatus: nextStatus, mfaRequired: nextSession.mfaRequired };
+    } catch (err) {
+      const msg = 'Unable to connect to Zero Trust Identity Provider.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const verifyAdminMfa = async (mfaCode) => {
+    setAuthError('');
+    const session = authSessionRef.current;
+    if (!session || !session.token || !session.sessionId) {
+      const msg = 'No active pending login session found. Please sign in again.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+
+    const trimmedCode = (mfaCode || '').trim();
+    if (!/^\d{6}$/.test(trimmedCode)) {
+      return { ok: false, error: 'Please enter a valid 6-digit TOTP code from your authenticator.' };
+    }
+
+    try {
+      const res = await authFetch('/api/auth/mfa/verify', {
+        method: 'POST',
+        preserveAuthOn401: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: session.username,
+          mfa_code: trimmedCode,
+          session_id: session.sessionId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.access_token) {
+        updateAuthToken(
+          data.access_token,
+          data.session_status || 'ACTIVE',
+          data.elevated_trust_score ?? data.trust_score
+        );
+        return { ok: true, data };
+      }
+
+      const detail = (data && typeof data.detail === 'string' && data.detail) || `MFA verification failed (${res.status})`;
+      if (shouldClearSessionOnMfaResponse(res.status, detail)) {
+        clearAuthSession(detail);
+      }
+      return { ok: false, error: detail };
+    } catch (err) {
+      return { ok: false, error: 'Network error during MFA verification.' };
+    }
+  };
+
+  const logoutAdmin = async () => {
+    const session = authSessionRef.current;
+    closeWebSocket();
+    if (session && session.token) {
+      try {
+        const headers = { 'Authorization': `Bearer ${session.token}` };
+        if (session.deviceId) {
+          headers['X-Device-Id'] = session.deviceId;
+        }
+        await fetch('/api/auth/logout', { method: 'POST', headers });
+      } catch (e) {}
+    }
+    clearAuthSession('');
+  };
+
+  const isPlainObject = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val));
 
   const fetchAllInitialData = async () => {
+    const current = authSessionRef.current;
+    if (!current || !current.token || current.role !== 'ADMIN' || current.sessionStatus !== 'ACTIVE') {
+      return;
+    }
+    if (pollingInFlightRef.current) {
+      return;
+    }
+
+    pollingInFlightRef.current = true;
+    const gen = pollGenerationRef.current;
+    if (!hasLoadedTelemetryRef.current) {
+      setTelemetryLoading(true);
+    }
+
+    const endpoints = [
+      {
+        key: 'stats',
+        url: '/api/telemetry/stats',
+        validate: (d) => isPlainObject(d) && typeof d.total_requests === 'number',
+        apply: setStats
+      },
+      {
+        key: 'audit_logs',
+        url: '/api/audit/logs?limit=30',
+        validate: Array.isArray,
+        apply: setAuditLogs
+      },
+      {
+        key: 'sessions',
+        url: '/api/auth/sessions',
+        validate: Array.isArray,
+        apply: setActiveSessions
+      },
+      {
+        key: 'siem_alerts',
+        url: '/api/siem/alerts?limit=20',
+        validate: Array.isArray,
+        apply: setThreatAlerts
+      },
+      {
+        key: 'network_flows',
+        url: '/api/network/flows?limit=30',
+        validate: Array.isArray,
+        apply: setTrafficFlows
+      },
+      {
+        key: 'network_zones',
+        url: '/api/network/zones',
+        validate: (d) => isPlainObject(d) && Array.isArray(d.zones),
+        apply: setNetworkTopology
+      },
+      {
+        key: 'quarantined',
+        url: '/api/siem/quarantined',
+        validate: (d) => isPlainObject(d) && Array.isArray(d.ips) && Array.isArray(d.devices),
+        apply: setQuarantined
+      },
+      {
+        key: 'policies',
+        url: '/api/policies',
+        validate: Array.isArray,
+        apply: setPolicies
+      },
+    ];
+
     try {
-      const statsRes = await fetch('/api/telemetry/stats');
-      if (statsRes.ok) setStats(await statsRes.json());
-
-      const logsRes = await fetch('/api/audit/logs?limit=30');
-      if (logsRes.ok) setAuditLogs(await logsRes.json());
-
-      const sessRes = await fetch('/api/auth/sessions');
-      if (sessRes.ok) setActiveSessions(await sessRes.json());
-
-      const alertsRes = await fetch('/api/siem/alerts?limit=20');
-      if (alertsRes.ok) setThreatAlerts(await alertsRes.json());
-
-      const flowsRes = await fetch('/api/network/flows?limit=30');
-      if (flowsRes.ok) setTrafficFlows(await flowsRes.json());
-
-      const polRes = await fetch('/api/policies');
-      if (polRes.ok) setPolicies(await polRes.json());
-
-      const qRes = await fetch('/api/siem/quarantined');
-      if (qRes.ok) setQuarantined(await qRes.json());
+      await Promise.all(
+        endpoints.map(async (ep) => {
+          if (pollGenerationRef.current !== gen || !authSessionRef.current || authSessionRef.current.sessionStatus !== 'ACTIVE') {
+            return;
+          }
+          try {
+            const res = await authFetch(ep.url);
+            if (pollGenerationRef.current !== gen || !authSessionRef.current || authSessionRef.current.sessionStatus !== 'ACTIVE') {
+              return;
+            }
+            if (res.status === 401) {
+              return;
+            }
+            if (res.status === 403) {
+              const detail = await readErrorDetail(res, `Access denied for ${ep.url} (403)`);
+              recordEndpointError(ep.key, detail);
+              return;
+            }
+            if (!res.ok) {
+              const detail = await readErrorDetail(res, `Request failed for ${ep.url} (${res.status})`);
+              recordEndpointError(ep.key, detail);
+              return;
+            }
+            const payload = await res.json().catch(() => null);
+            if (pollGenerationRef.current !== gen || !authSessionRef.current) {
+              return;
+            }
+            if (!ep.validate(payload)) {
+              recordEndpointError(ep.key, `Malformed telemetry payload received from ${ep.url}`);
+              return;
+            }
+            ep.apply(payload);
+            clearEndpointError(ep.key);
+          } catch (epErr) {
+            if (pollGenerationRef.current === gen && authSessionRef.current && authSessionRef.current.sessionStatus === 'ACTIVE') {
+              recordEndpointError(ep.key, `Unable to reach ${ep.url}`);
+            }
+          }
+        })
+      );
     } catch (err) {
       console.warn("REST load error:", err);
+    } finally {
+      if (pollGenerationRef.current === gen) {
+        hasLoadedTelemetryRef.current = true;
+        setTelemetryLoading(false);
+      }
+      pollingInFlightRef.current = false;
     }
   };
 
   useEffect(() => {
+    if (!isSocAuthenticated || !socActive) {
+      pollGenerationRef.current += 1;
+      pollingInFlightRef.current = false;
+      closeWebSocket();
+      return;
+    }
+
+    let cancelled = false;
+    wsClosingRef.current = false;
+    wsReconnectAttemptRef.current = 0;
     fetchAllInitialData();
 
-    const connectWs = () => {
+    const scheduleWsReconnect = (closeCode = null) => {
+      if (wsReconnectTimerRef.current) {
+        clearTimeout(wsReconnectTimerRef.current);
+        wsReconnectTimerRef.current = null;
+      }
+      const attempt = wsReconnectAttemptRef.current;
+      if (
+        shouldStopWsReconnect({
+          cancelled,
+          intentionallyClosed: wsClosingRef.current,
+          closeCode,
+          session: authSessionRef.current,
+          attempt,
+        })
+      ) {
+        if (!cancelled && !wsClosingRef.current && attempt >= MAX_WS_RECONNECT_ATTEMPTS) {
+          recordEndpointError('websocket', 'WebSocket reconnect limit reached. Using authenticated REST polling.');
+        }
+        return;
+      }
+      const delayMs = computeWsReconnectDelayMs(attempt);
+      wsReconnectAttemptRef.current = attempt + 1;
+      wsReconnectTimerRef.current = setTimeout(connectWs, delayMs);
+    };
+
+    const connectWs = async () => {
+      if (cancelled || wsClosingRef.current || wsConnectingRef.current) {
+        return;
+      }
+      const currentSession = authSessionRef.current;
+      if (!currentSession || !currentSession.token || currentSession.role !== 'ADMIN' || currentSession.sessionStatus !== 'ACTIVE') {
+        return;
+      }
+      if (wsRef.current && wsRef.current.readyState <= WebSocket.OPEN) {
+        return;
+      }
+
+      wsConnectingRef.current = true;
       try {
+        const ticketRes = await authFetch('/api/auth/ws-ticket', { method: 'POST' });
+        if (cancelled || wsClosingRef.current || !authSessionRef.current) return;
+
+        if (!ticketRes.ok) {
+          setConnected(false);
+          if (ticketRes.status === 401 || ticketRes.status === 403) {
+            if (ticketRes.status === 403) {
+              const detail = await readErrorDetail(ticketRes, 'WebSocket ticket authorization denied (403).');
+              recordEndpointError('websocket', detail);
+            }
+            return;
+          }
+          scheduleWsReconnect(null);
+          return;
+        }
+
+        const ticketData = await ticketRes.json().catch(() => null);
+        if (cancelled || wsClosingRef.current || !authSessionRef.current) return;
+        if (!isValidWsTicketPayload(ticketData)) {
+          setConnected(false);
+          recordEndpointError('websocket', 'Invalid WebSocket ticket payload received from backend.');
+          return;
+        }
+
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws/telemetry`;
-        const ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(wsUrl, [WS_TICKET_SUBPROTOCOL, ticketData.ticket.trim()]);
         wsRef.current = ws;
 
-        ws.onopen = () => setConnected(true);
+        ws.onopen = () => {
+          if (cancelled || wsClosingRef.current) {
+            try { ws.close(1000, 'Navigation closed stream'); } catch (e) {}
+            return;
+          }
+          if (ws.protocol !== WS_TICKET_SUBPROTOCOL) {
+            wsClosingRef.current = true;
+            recordEndpointError('websocket', 'WebSocket server failed subprotocol negotiation.');
+            try { ws.close(1002, 'Unexpected subprotocol'); } catch (e) {}
+            setConnected(false);
+            return;
+          }
+          wsReconnectAttemptRef.current = 0;
+          clearEndpointError('websocket');
+          setConnected(true);
+        };
+        ws.onerror = () => {
+          // Avoid logging socket URLs or ticket subprotocol details
+          setConnected(false);
+        };
         ws.onmessage = (event) => {
+          if (cancelled || wsClosingRef.current) return;
+          if (typeof event?.data !== 'string') return;
+          if (event.data === 'pong') return;
           try {
             const msg = JSON.parse(event.data);
-            if (msg.type === "INITIAL_SNAPSHOT") {
-              if (msg.payload.stats) setStats(msg.payload.stats);
-              if (msg.payload.recent_logs) setAuditLogs(msg.payload.recent_logs);
-              if (msg.payload.active_sessions) setActiveSessions(msg.payload.active_sessions);
-              if (msg.payload.recent_alerts) setThreatAlerts(msg.payload.recent_alerts);
-              if (msg.payload.traffic_flows) setTrafficFlows(msg.payload.traffic_flows);
-            } else if (msg.type === "AUDIT_EVENT") {
+            if (!validateWsMessageEnvelope(msg)) return;
+            if (msg.type === "INITIAL_SNAPSHOT" && isPlainObject(msg.payload)) {
+              if (isPlainObject(msg.payload.stats) && typeof msg.payload.stats.total_requests === 'number') setStats(msg.payload.stats);
+              if (Array.isArray(msg.payload.recent_logs)) setAuditLogs(msg.payload.recent_logs);
+              if (Array.isArray(msg.payload.active_sessions)) setActiveSessions(msg.payload.active_sessions);
+              if (Array.isArray(msg.payload.recent_alerts)) setThreatAlerts(msg.payload.recent_alerts);
+              if (Array.isArray(msg.payload.traffic_flows)) setTrafficFlows(msg.payload.traffic_flows);
+            } else if (msg.type === "AUDIT_EVENT" && isPlainObject(msg.payload) && typeof msg.payload.decision === 'string') {
               setAuditLogs(prev => [msg.payload, ...prev.slice(0, 49)]);
               setStats(prev => ({
                 ...prev,
@@ -199,66 +957,196 @@ const ZtnaProvider = ({ children }) => {
                 allowed_requests: msg.payload.decision === "ALLOW" ? prev.allowed_requests + 1 : prev.allowed_requests,
                 blocked_attacks: msg.payload.decision !== "ALLOW" ? prev.blocked_attacks + 1 : prev.blocked_attacks
               }));
-            } else if (msg.type === "TRAFFIC_FLOW") {
+            } else if (msg.type === "TRAFFIC_FLOW" && isPlainObject(msg.payload)) {
               setTrafficFlows(prev => [msg.payload, ...prev.slice(0, 49)]);
-            } else if (msg.type === "THREAT_ALERT") {
+            } else if (msg.type === "THREAT_ALERT" && isPlainObject(msg.payload)) {
               setThreatAlerts(prev => [msg.payload, ...prev]);
               setStats(prev => ({ ...prev, active_alerts_count: prev.active_alerts_count + 1 }));
-            } else if (msg.type === "SESSIONS_UPDATED") {
+            } else if (msg.type === "SESSIONS_UPDATED" && Array.isArray(msg.payload)) {
               setActiveSessions(msg.payload);
               setStats(prev => ({ ...prev, active_sessions: msg.payload.length }));
-            } else if (msg.type === "POLICIES_UPDATED") {
+            } else if (msg.type === "POLICIES_UPDATED" && Array.isArray(msg.payload)) {
               setPolicies(msg.payload);
-            } else if (msg.type === "SCENARIO_EXECUTED") {
+            } else if (msg.type === "SCENARIO_EXECUTED" && isPlainObject(msg.payload)) {
               setLastScenarioResult(msg.payload);
-            } else if (msg.type === "STATS_UPDATED") {
+            } else if (msg.type === "STATS_UPDATED" && isPlainObject(msg.payload) && typeof msg.payload.total_requests === 'number') {
               setStats(msg.payload);
             }
           } catch (e) {
-            console.error("WS error", e);
+            recordEndpointError('websocket', 'Ignored malformed telemetry WebSocket message.');
           }
         };
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           setConnected(false);
-          setTimeout(connectWs, 3000);
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (event && event.code === 1008 && !cancelled && !wsClosingRef.current) {
+            recordEndpointError('websocket', 'WebSocket stream rejected or closed by Zero Trust policy (1008). Reconnect halted.');
+          }
+          scheduleWsReconnect(event ? event.code : null);
         };
       } catch (err) {
         setConnected(false);
-        setTimeout(connectWs, 3000);
+        scheduleWsReconnect(null);
+      } finally {
+        wsConnectingRef.current = false;
       }
     };
 
     connectWs();
     const interval = setInterval(fetchAllInitialData, 8000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      cancelled = true;
+      pollGenerationRef.current += 1;
+      pollingInFlightRef.current = false;
+      clearInterval(interval);
+      closeWebSocket();
+    };
+  }, [isSocAuthenticated, socActive]);
 
   const runScenario = async (scenarioId, targetUsername = null) => {
+    if (scenarioRunningRef.current) {
+      return { status: 'error', status_code: 409, detail: 'A simulation scenario is already executing.' };
+    }
+    const normalizedScenario = typeof scenarioId === 'string' ? scenarioId.trim() : '';
+    if (!SUPPORTED_SIMULATOR_SCENARIOS.includes(normalizedScenario)) {
+      const invalidPayload = {
+        status: 'error',
+        status_code: 400,
+        detail: `Unsupported scenario identifier '${normalizedScenario}'.`,
+      };
+      setLastScenarioResult(invalidPayload);
+      return invalidPayload;
+    }
+
+    let trimmedUser = null;
+    if (targetUsername !== null && targetUsername !== undefined) {
+      trimmedUser = String(targetUsername).trim();
+      if (!trimmedUser) {
+        const invalidUserPayload = {
+          status: 'error',
+          status_code: 400,
+          detail: 'Target username must be a non-empty identifier when specified.',
+        };
+        setLastScenarioResult(invalidUserPayload);
+        return invalidUserPayload;
+      }
+    }
+
+    scenarioRunningRef.current = true;
     setScenarioRunning(true);
     setLastScenarioResult(null);
     try {
-      const url = targetUsername 
-        ? `/api/simulator/run/${scenarioId}?username=${encodeURIComponent(targetUsername)}`
-        : `/api/simulator/run/${scenarioId}`;
-      const res = await fetch(url, { method: 'POST' });
-      const data = await res.json();
-      setLastScenarioResult(data);
+      const url = trimmedUser
+        ? `/api/simulator/run/${encodeURIComponent(normalizedScenario)}?username=${encodeURIComponent(trimmedUser)}`
+        : `/api/simulator/run/${encodeURIComponent(normalizedScenario)}`;
+      const res = await authFetch(url, { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const detail = formatApiErrorDetail(
+          data,
+          res.status === 403
+            ? 'Simulator execution denied (403): verify simulator is enabled and trust >= 90.'
+            : `Scenario execution failed (${res.status})`
+        );
+        const errPayload = {
+          status: 'error',
+          status_code: res.status,
+          detail,
+          simulator_disabled: res.status === 403 && detail.toLowerCase().includes('disabled'),
+        };
+        setLastScenarioResult(errPayload);
+        return errPayload;
+      }
+      const successPayload = data || { status: 'success' };
+      setLastScenarioResult(successPayload);
       await fetchAllInitialData();
-      return data;
+      return successPayload;
     } catch (err) {
       console.error(err);
+      const netErr = {
+        status: 'error',
+        status_code: 0,
+        detail: err?.message || 'Network failure while contacting simulator endpoint.',
+      };
+      setLastScenarioResult(netErr);
+      return netErr;
     } finally {
+      scenarioRunningRef.current = false;
       setScenarioRunning(false);
     }
   };
 
   const clearQuarantine = async (entity) => {
+    if (clearingQuarantineRef.current) {
+      return { ok: false, error: 'Quarantine clearance already in progress.' };
+    }
+    const validation = validateQuarantineEntity(entity);
+    if (!validation.ok) {
+      setQuarantineActionState({
+        status: 'error',
+        status_code: 400,
+        entity: typeof entity === 'string' ? entity : '',
+        cleared: null,
+        message: validation.error,
+      });
+      return { ok: false, status: 400, error: validation.error };
+    }
+
+    const cleanedEntity = validation.entity;
+    clearingQuarantineRef.current = true;
+    setClearingQuarantine(true);
+    setQuarantineActionState({
+      status: 'loading',
+      entity: cleanedEntity,
+      cleared: null,
+      message: `Submitting quarantine clearance for ${cleanedEntity}...`,
+    });
+
     try {
-      await fetch(`/api/siem/clear-quarantine?entity=${encodeURIComponent(entity)}`, { method: 'POST' });
+      const res = await authFetch(`/api/siem/clear-quarantine?entity=${encodeURIComponent(cleanedEntity)}`, { method: 'POST' });
+      const data = await res.json().catch(() => null);
+
+      if (res.status === 401) {
+        return { ok: false, status: 401, error: formatApiErrorDetail(data, 'Authentication expired.') };
+      }
+      if (res.status === 403) {
+        const detail = formatApiErrorDetail(data, 'Insufficient trust (>= 90) or policy permissions (POL-SIEM-003) to lift quarantine.');
+        recordEndpointError('quarantine', detail);
+        setQuarantineActionState({ status: 'error', status_code: 403, entity: cleanedEntity, cleared: null, message: detail });
+        return { ok: false, status: 403, error: detail };
+      }
+      if (!res.ok) {
+        const detail = formatApiErrorDetail(data, `Quarantine clearance failed (${res.status}).`);
+        setQuarantineActionState({ status: 'error', status_code: res.status, entity: cleanedEntity, cleared: null, message: detail });
+        return { ok: false, status: res.status, error: detail };
+      }
+
+      clearEndpointError('quarantine');
+      const clearedFlag = Boolean(data && data.cleared);
+      const backendMsg = (data && typeof data.message === 'string' && data.message) || `Quarantine lifted for ${cleanedEntity}`;
+      setQuarantineActionState({
+        status: 'success',
+        entity: cleanedEntity,
+        cleared: clearedFlag,
+        message: `${backendMsg} (${clearedFlag ? 'active quarantine entry removed' : 'entity was not on active blocklist'}). Previously quarantined/revoked sessions and account lockouts remain inactive until re-authenticated.`,
+      });
       await fetchAllInitialData();
+      return { ok: true, data };
     } catch (err) {
       console.error(err);
+      const netMsg = err?.message || 'Network error while lifting SIEM quarantine.';
+      setQuarantineActionState({ status: 'error', status_code: 0, entity: cleanedEntity, cleared: null, message: netMsg });
+      return { ok: false, status: 0, error: netMsg };
+    } finally {
+      clearingQuarantineRef.current = false;
+      setClearingQuarantine(false);
     }
+  };
+
+  const clearQuarantineFeedback = () => {
+    setQuarantineActionState({ status: 'idle', message: '', entity: '', cleared: null });
   };
 
   return (
@@ -270,10 +1158,27 @@ const ZtnaProvider = ({ children }) => {
         activeSessions,
         threatAlerts,
         trafficFlows,
+        networkTopology,
         policies,
         quarantined,
+        telemetryLoading,
         scenarioRunning,
         lastScenarioResult,
+        clearingQuarantine,
+        quarantineActionState,
+        clearQuarantineFeedback,
+        authSession,
+        validatingAuth,
+        isSocAuthenticated,
+        authError,
+        endpointErrors,
+        setAuthSession,
+        updateAuthToken,
+        clearAuthSession,
+        loginAdmin,
+        verifyAdminMfa,
+        logoutAdmin,
+        authFetch,
         runScenario,
         clearQuarantine,
         refreshData: fetchAllInitialData
@@ -362,7 +1267,8 @@ function Sidebar({ activeTab, setActiveTab }) {
 
 // Topbar Header
 function Topbar({ activeTab, onSwitchView }) {
-  const { connected, refreshData } = useZtna();
+  const { connected, refreshData, authSession, logoutAdmin } = useZtna();
+  const [loggingOut, setLoggingOut] = useState(false);
   const titles = {
     overview: 'Security Operations Center (SOC) Live Telemetry',
     topology: 'Software-Defined Micro-Segmentation Network Topology',
@@ -370,6 +1276,23 @@ function Topbar({ activeTab, onSwitchView }) {
     simulator: 'Zero Trust Threat & Access Simulator',
     policies: 'Attribute-Based Access Control (ABAC) Policy Decision Engine',
     reports: 'NIST SP 800-207 Zero Trust Security & Performance Audit'
+  };
+
+  const displayName = authSession?.name || authSession?.username || 'SecOps Admin';
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part[0].toUpperCase())
+    .join('') || 'SA';
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logoutAdmin();
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -426,9 +1349,23 @@ function Topbar({ activeTab, onSwitchView }) {
             fontSize: '0.72rem',
             color: '#fff'
           }}>
-            SA
+            {initials}
           </div>
-          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-main)' }}>SecOps Admin</span>
+          <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-main)' }}>{displayName}</span>
+            <span className="font-mono" style={{ fontSize: '0.64rem', color: 'var(--text-cyan)' }}>
+              {authSession?.username || 'admin'} • {authSession?.deviceId || 'No Device'}
+            </span>
+          </div>
+          <button
+            className="btn-secondary"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            style={{ marginLeft: '6px', borderColor: 'rgba(244, 63, 94, 0.35)', color: '#fda4af' }}
+            title="Sign out and revoke SOC session"
+          >
+            <span>{loggingOut ? 'Signing Out...' : 'Logout'}</span>
+          </button>
         </div>
       </div>
     </header>
@@ -437,8 +1374,24 @@ function Topbar({ activeTab, onSwitchView }) {
 
 // Tab 1: SOC Live Overview
 function SocOverview({ setActiveTab }) {
-  const { stats, auditLogs, threatAlerts, clearQuarantine, runScenario, scenarioRunning } = useZtna();
+  const {
+    stats,
+    auditLogs,
+    threatAlerts,
+    quarantined,
+    telemetryLoading,
+    endpointErrors,
+    clearQuarantine,
+    clearingQuarantine,
+    quarantineActionState,
+    clearQuarantineFeedback,
+    runScenario,
+    scenarioRunning
+  } = useZtna();
   const [filterDecision, setFilterDecision] = useState('ALL');
+  const quarantinedIps = Array.isArray(quarantined?.ips) ? quarantined.ips : [];
+  const quarantinedDevices = Array.isArray(quarantined?.devices) ? quarantined.devices : [];
+  const totalQuarantined = quarantinedIps.length + quarantinedDevices.length;
 
   const filteredLogs = auditLogs.filter(log => {
     if (filterDecision === 'ALL') return true;
@@ -552,7 +1505,19 @@ function SocOverview({ setActiveTab }) {
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.length === 0 ? (
+                {telemetryLoading && auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan="6" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
+                      Loading authenticated Zero Trust audit trail...
+                    </td>
+                  </tr>
+                ) : endpointErrors?.audit_logs && auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan="6" style={{ textAlign: 'center', padding: '28px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                      {endpointErrors.audit_logs}
+                    </td>
+                  </tr>
+                ) : filteredLogs.length === 0 ? (
                   <tr>
                     <td colSpan="6" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
                       No audit events recorded under this filter
@@ -656,7 +1621,15 @@ function SocOverview({ setActiveTab }) {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '310px', overflowY: 'auto' }}>
-              {threatAlerts.length === 0 ? (
+              {telemetryLoading && threatAlerts.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
+                  Loading authenticated SIEM alerts...
+                </div>
+              ) : endpointErrors?.siem_alerts && threatAlerts.length === 0 ? (
+                <div style={{ padding: '14px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.76rem' }}>
+                  {endpointErrors.siem_alerts}
+                </div>
+              ) : threatAlerts.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
                   <Check size={20} color="#10b981" style={{ margin: '0 auto 8px', display: 'block' }} />
                   Zero active threats detected. Micro-perimeters secure.
@@ -686,22 +1659,140 @@ function SocOverview({ setActiveTab }) {
                       </span>
                       <button 
                         onClick={() => clearQuarantine(alert.source_ip)}
+                        disabled={clearingQuarantine}
                         style={{
                           background: 'transparent',
                           border: 'none',
-                          color: 'var(--text-cyan)',
+                          color: clearingQuarantine ? 'var(--text-dim)' : 'var(--text-cyan)',
                           fontSize: '0.7rem',
-                          cursor: 'pointer',
+                          cursor: clearingQuarantine ? 'not-allowed' : 'pointer',
                           fontWeight: 500
                         }}
                       >
-                        Dismiss / Lift
+                        {clearingQuarantine ? 'Lifting...' : 'Lift Quarantine'}
                       </button>
                     </div>
                   </div>
                 ))
               )}
             </div>
+          </div>
+
+          <div className="glass-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldAlert size={15} color="#f59e0b" />
+                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>Quarantined Entities</h4>
+              </div>
+              <span className="badge badge-quarantine" style={{ fontSize: '0.64rem' }}>
+                {totalQuarantined} Isolated
+              </span>
+            </div>
+
+            {quarantineActionState && quarantineActionState.status !== 'idle' && (
+              <div style={{
+                marginBottom: '10px',
+                padding: '9px 11px',
+                borderRadius: '6px',
+                fontSize: '0.74rem',
+                lineHeight: 1.4,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '8px',
+                background: quarantineActionState.status === 'success'
+                  ? 'rgba(16, 185, 129, 0.1)'
+                  : quarantineActionState.status === 'error'
+                  ? 'rgba(244, 63, 94, 0.1)'
+                  : 'rgba(56, 189, 248, 0.08)',
+                border: quarantineActionState.status === 'success'
+                  ? '1px solid rgba(16, 185, 129, 0.35)'
+                  : quarantineActionState.status === 'error'
+                  ? '1px solid rgba(244, 63, 94, 0.35)'
+                  : '1px solid rgba(56, 189, 248, 0.3)',
+                color: quarantineActionState.status === 'success'
+                  ? '#6ee7b7'
+                  : quarantineActionState.status === 'error'
+                  ? '#fda4af'
+                  : '#7dd3fc'
+              }}>
+                <span>{quarantineActionState.message}</span>
+                {quarantineActionState.status !== 'loading' && (
+                  <button
+                    onClick={clearQuarantineFeedback}
+                    style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                    title="Dismiss notice"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
+
+            {telemetryLoading && totalQuarantined === 0 ? (
+              <div style={{ textAlign: 'center', padding: '18px 12px', color: 'var(--text-dim)', fontSize: '0.76rem' }}>
+                Loading quarantined IPs and devices...
+              </div>
+            ) : endpointErrors?.quarantined && totalQuarantined === 0 ? (
+              <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.75rem' }}>
+                {endpointErrors.quarantined}
+              </div>
+            ) : totalQuarantined === 0 ? (
+              <div style={{ textAlign: 'center', padding: '16px 12px', color: 'var(--text-dim)', fontSize: '0.76rem' }}>
+                No quarantined IP addresses or endpoint devices.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.74rem' }}>
+                <div>
+                  <div style={{ color: 'var(--text-dim)', marginBottom: '4px', fontSize: '0.7rem', textTransform: 'uppercase' }}>
+                    Quarantined IPs ({quarantinedIps.length})
+                  </div>
+                  {quarantinedIps.length === 0 ? (
+                    <span style={{ color: 'var(--text-dim)' }}>None</span>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {quarantinedIps.map(ip => (
+                        <span key={ip} className="font-mono badge badge-deny" style={{ fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{ip}</span>
+                          <button
+                            onClick={() => clearQuarantine(ip)}
+                            disabled={clearingQuarantine}
+                            style={{ background: 'transparent', border: 'none', color: '#7dd3fc', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0 }}
+                            title={`Lift quarantine for ${ip} (POL-SIEM-003)`}
+                          >
+                            Lift
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-dim)', marginBottom: '4px', fontSize: '0.7rem', textTransform: 'uppercase' }}>
+                    Quarantined Devices ({quarantinedDevices.length})
+                  </div>
+                  {quarantinedDevices.length === 0 ? (
+                    <span style={{ color: 'var(--text-dim)' }}>None</span>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {quarantinedDevices.map(dev => (
+                        <span key={dev} className="font-mono badge badge-quarantine" style={{ fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{dev}</span>
+                          <button
+                            onClick={() => clearQuarantine(dev)}
+                            disabled={clearingQuarantine}
+                            style={{ background: 'transparent', border: 'none', color: '#7dd3fc', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0 }}
+                            title={`Lift quarantine for ${dev} (POL-SIEM-003)`}
+                          >
+                            Lift
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -711,28 +1802,75 @@ function SocOverview({ setActiveTab }) {
 
 // Tab 2: Micro-segmentation Topology
 function TopologyMap() {
-  const { trafficFlows, refreshData } = useZtna();
+  const { trafficFlows, networkTopology, telemetryLoading, endpointErrors, refreshData, authFetch } = useZtna();
   const [sourceZone, setSourceZone] = useState('USER_CORPORATE');
   const [destZone, setDestZone] = useState('FINANCE_ZONE');
   const [attachToken, setAttachToken] = useState(false);
+  const [trustScoreInput, setTrustScoreInput] = useState('88');
   const [simulating, setSimulating] = useState(false);
+  const [flowError, setFlowError] = useState('');
+  const [lastFlowResult, setLastFlowResult] = useState(null);
+  const simulatingRef = useRef(false);
 
-  const zones = [
-    { id: 'DMZ_PUBLIC', name: 'Edge DMZ', subnet: '10.0.1.0/24', icon: Globe, color: '#38bdf8', tier: 'Tier 1' },
-    { id: 'USER_CORPORATE', name: 'Corporate Endpoints', subnet: '10.0.2.0/24', icon: Laptop, color: '#818cf8', tier: 'Tier 2' },
-    { id: 'HR_ZONE', name: 'HR & Payroll Zone', subnet: '10.0.3.0/24', icon: Database, color: '#34d399', tier: 'Tier 3' },
-    { id: 'FINANCE_ZONE', name: 'Treasury & Ledger', subnet: '10.0.4.0/24', icon: Lock, color: '#fbbf24', tier: 'Tier 4' },
-    { id: 'ADMIN_CORE', name: 'Admin / K8s Core', subnet: '10.0.5.0/24', icon: Server, color: '#f87171', tier: 'Tier 5' }
-  ];
+  const zoneVisualMeta = {
+    DMZ_PUBLIC: { icon: Globe, tier: 'Tier 1' },
+    USER_CORPORATE: { icon: Laptop, tier: 'Tier 2' },
+    HR_ZONE: { icon: Database, tier: 'Tier 3' },
+    FINANCE_ZONE: { icon: Lock, tier: 'Tier 4' },
+    ADMIN_CORE: { icon: Server, tier: 'Tier 5' }
+  };
+
+  const serverZones = Array.isArray(networkTopology?.zones) ? networkTopology.zones : [];
+  const zones = serverZones.map(z => ({
+    ...z,
+    icon: (zoneVisualMeta[z.id] && zoneVisualMeta[z.id].icon) || Server,
+    tier: (zoneVisualMeta[z.id] && zoneVisualMeta[z.id].tier) || `Tier ${z.trust_level || '?'}`,
+    color: z.color || '#38bdf8'
+  }));
+  const selectableZones = zones.length > 0 ? zones : SUPPORTED_NETWORK_ZONES.map(id => ({ id, name: id, subnet: '' }));
 
   const handleTestFlow = async () => {
+    if (simulatingRef.current) return;
+    setFlowError('');
+
+    const normSource = typeof sourceZone === 'string' ? sourceZone.trim() : '';
+    const normDest = typeof destZone === 'string' ? destZone.trim() : '';
+    if (!SUPPORTED_NETWORK_ZONES.includes(normSource) || !SUPPORTED_NETWORK_ZONES.includes(normDest)) {
+      setFlowError('Select valid source and target micro-segment zones before running simulation.');
+      return;
+    }
+
+    const effectiveTrust = attachToken ? Number(trustScoreInput) : 0.0;
+    if (!Number.isFinite(effectiveTrust) || effectiveTrust < 0 || effectiveTrust > 100) {
+      setFlowError('Simulated token trust score must be a number between 0 and 100.');
+      return;
+    }
+
+    simulatingRef.current = true;
     setSimulating(true);
     try {
-      await fetch(`/api/network/simulate-flow?source_zone=${sourceZone}&dest_zone=${destZone}&has_token=${attachToken}&trust_score=${attachToken ? 88.0 : 0.0}`, { method: 'POST' });
+      const qs = new URLSearchParams({
+        source_zone: normSource,
+        dest_zone: normDest,
+        has_token: String(Boolean(attachToken)),
+        trust_score: String(effectiveTrust),
+      });
+      const res = await authFetch(`/api/network/simulate-flow?${qs.toString()}`, { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        return;
+      }
+      if (!res.ok) {
+        setFlowError(formatApiErrorDetail(data, `Network simulation failed (${res.status})`));
+        return;
+      }
+      setLastFlowResult(data);
       await refreshData();
     } catch (e) {
       console.error(e);
+      setFlowError(e?.message || 'Network error during micro-segmentation simulation.');
     } finally {
+      simulatingRef.current = false;
       setSimulating(false);
     }
   };
@@ -760,6 +1898,19 @@ function TopologyMap() {
           </span>
         </div>
 
+        {telemetryLoading && zones.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+            Loading authenticated micro-segmentation zone topology...
+          </div>
+        ) : endpointErrors?.network_zones && zones.length === 0 ? (
+          <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.78rem' }}>
+            {endpointErrors.network_zones}
+          </div>
+        ) : zones.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+            No network zones returned by backend controller.
+          </div>
+        ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '16px', position: 'relative', zIndex: 2 }}>
           {zones.map(z => {
             const Icon = z.icon;
@@ -800,6 +1951,7 @@ function TopologyMap() {
             );
           })}
         </div>
+        )}
 
         <div style={{
           marginTop: '22px',
@@ -847,8 +1999,8 @@ function TopologyMap() {
                 fontSize: '0.82rem'
               }}
             >
-              {zones.map(z => (
-                <option key={z.id} value={z.id}>{z.name} ({z.subnet})</option>
+              {selectableZones.map(z => (
+                <option key={z.id} value={z.id}>{z.name}{z.subnet ? ` (${z.subnet})` : ''}</option>
               ))}
             </select>
           </div>
@@ -868,30 +2020,46 @@ function TopologyMap() {
                 fontSize: '0.82rem'
               }}
             >
-              {zones.map(z => (
-                <option key={z.id} value={z.id}>{z.name} ({z.subnet})</option>
+              {selectableZones.map(z => (
+                <option key={z.id} value={z.id}>{z.name}{z.subnet ? ` (${z.subnet})` : ''}</option>
               ))}
             </select>
           </div>
 
           <div style={{
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: 'column',
             gap: '8px',
             marginBottom: '16px',
             padding: '10px',
             background: 'rgba(0,0,0,0.2)',
             borderRadius: '6px'
           }}>
-            <input 
-              type="checkbox" 
-              id="tokenToggle" 
-              checked={attachToken} 
-              onChange={e => setAttachToken(e.target.checked)} 
-            />
-            <label htmlFor="tokenToggle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
-              Attach Validated ZTNA Token (Trust = 88)
-            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="checkbox"
+                id="tokenToggle"
+                checked={attachToken}
+                onChange={e => setAttachToken(e.target.checked)}
+              />
+              <label htmlFor="tokenToggle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                Attach Simulated ZTNA Token
+              </label>
+            </div>
+            {attachToken && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <label style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>Simulated Trust (0–100)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="1"
+                  value={trustScoreInput}
+                  onChange={e => setTrustScoreInput(e.target.value)}
+                  style={{ width: '80px', padding: '4px 8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '4px', fontSize: '0.78rem' }}
+                />
+              </div>
+            )}
           </div>
 
           <button 
@@ -902,9 +2070,27 @@ function TopologyMap() {
           >
             {simulating ? 'Evaluating...' : 'Transmit Inter-Zone Packet'}
           </button>
+
+          {flowError && (
+            <div style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.75rem' }}>
+              {flowError}
+            </div>
+          )}
+
+          {lastFlowResult && !flowError && (
+            <div style={{ marginTop: '10px', padding: '9px 10px', borderRadius: '6px', background: 'rgba(6, 182, 212, 0.08)', border: '1px solid rgba(6, 182, 212, 0.3)', fontSize: '0.74rem', lineHeight: 1.4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <strong style={{ color: '#fff' }}>Backend Gateway Decision:</strong>
+                <span className={lastFlowResult.allowed ? 'badge badge-allow' : 'badge badge-deny'} style={{ fontSize: '0.64rem' }}>
+                  {lastFlowResult.action || (lastFlowResult.allowed ? 'FORWARDED' : 'BLOCKED')}
+                </span>
+              </div>
+              <div style={{ color: 'var(--text-muted)' }}>{lastFlowResult.reason}</div>
+            </div>
+          )}
           
           <p style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: '10px', textAlign: 'center' }}>
-            Sending without token simulates lateral traversal attempt.
+            Tests simulated packet routing (POL-SIM-002); caller authorization source zone is verified server-side.
           </p>
         </div>
 
@@ -914,7 +2100,7 @@ function TopologyMap() {
               Real-Time Inter-Zone Traffic Flow Inspector
             </h4>
             <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-              {trafficFlows.length} Inspected Flows
+              {trafficFlows.length} Displayed • {networkTopology?.total_flows_inspected ?? trafficFlows.length} Total • {networkTopology?.blocked_lateral_attempts ?? 0} Blocked
             </span>
           </div>
 
@@ -930,7 +2116,19 @@ function TopologyMap() {
                 </tr>
               </thead>
               <tbody>
-                {trafficFlows.length === 0 ? (
+                {telemetryLoading && trafficFlows.length === 0 ? (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
+                      Loading authenticated network flow telemetry...
+                    </td>
+                  </tr>
+                ) : endpointErrors?.network_flows && trafficFlows.length === 0 ? (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                      {endpointErrors.network_flows}
+                    </td>
+                  </tr>
+                ) : trafficFlows.length === 0 ? (
                   <tr>
                     <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
                       No traffic flows recorded yet
@@ -974,35 +2172,68 @@ function TopologyMap() {
 
 // Tab 3: Continuous Auth & Posture Monitor
 function ContinuousAuthMonitor() {
-  const { activeSessions, refreshData } = useZtna();
+  const { activeSessions, telemetryLoading, endpointErrors, refreshData, authSession, authFetch, updateAuthToken, clearAuthSession } = useZtna();
   const [selectedSession, setSelectedSession] = useState(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaSuccessMsg, setMfaSuccessMsg] = useState('');
+  const [mfaErrorMsg, setMfaErrorMsg] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
   const currentSelected = selectedSession || activeSessions[0] || null;
+  const isOwnSession = Boolean(
+    currentSelected &&
+    authSession &&
+    authSession.token &&
+    authSession.sessionId &&
+    currentSelected.session_id === authSession.sessionId &&
+    (!authSession.username || currentSelected.username === authSession.username)
+  );
 
   const handleVerifyMfa = async () => {
-    if (!currentSelected) return;
+    setMfaSuccessMsg('');
+    setMfaErrorMsg('');
+
+    if (!authSession || !authSession.token || !authSession.sessionId || !isOwnSession) {
+      setMfaErrorMsg('Step-Up MFA verification is restricted to your own currently authenticated session.');
+      return;
+    }
+
+    const trimmedCode = (mfaCode || '').trim();
+    if (!/^\d{6}$/.test(trimmedCode)) {
+      setMfaErrorMsg('Please enter a valid 6-digit TOTP code.');
+      return;
+    }
+
+    setVerifying(true);
     try {
-      const res = await fetch('/api/auth/mfa/verify', {
+      const res = await authFetch('/api/auth/mfa/verify', {
         method: 'POST',
+        preserveAuthOn401: true,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          username: currentSelected.username,
-          mfa_code: mfaCode || '123456',
-          session_id: currentSelected.session_id
-        })
+          username: authSession.username,
+          mfa_code: trimmedCode,
+          session_id: authSession.sessionId,
+        }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.access_token) {
+        updateAuthToken(data.access_token, data.session_status, data.elevated_trust_score ?? data.trust_score);
+        setMfaCode('');
         setMfaSuccessMsg(`Verified! Trust elevated to ${data.elevated_trust_score}`);
         await refreshData();
         setTimeout(() => setMfaSuccessMsg(''), 4000);
       } else {
-        alert(data.detail || 'MFA Verification failed');
+        const detail = (data && typeof data.detail === 'string' && data.detail) || `MFA verification failed (${res.status})`;
+        if (shouldClearSessionOnMfaResponse(res.status, detail)) {
+          clearAuthSession(detail);
+        }
+        setMfaErrorMsg(detail);
       }
     } catch (e) {
-      console.error(e);
+      setMfaErrorMsg('Network error during MFA verification.');
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -1041,7 +2272,19 @@ function ContinuousAuthMonitor() {
                 </tr>
               </thead>
               <tbody>
-                {activeSessions.length === 0 ? (
+                {telemetryLoading && activeSessions.length === 0 ? (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
+                      Loading authenticated session telemetry...
+                    </td>
+                  </tr>
+                ) : endpointErrors?.sessions && activeSessions.length === 0 ? (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                      {endpointErrors.sessions}
+                    </td>
+                  </tr>
+                ) : activeSessions.length === 0 ? (
                   <tr>
                     <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
                       No active sessions currently authenticated
@@ -1061,7 +2304,7 @@ function ContinuousAuthMonitor() {
                       >
                         <td>
                           <div style={{ fontWeight: 600, color: '#fff' }}>{sess.username}</div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{sess.role}</div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{sess.role} • {sess.status || 'UNKNOWN'}</div>
                         </td>
                         <td className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                           {sess.device_id}
@@ -1127,27 +2370,27 @@ function ContinuousAuthMonitor() {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Disk Encryption (BitLocker / FileVault)</span>
-                  <span style={{ color: '#34d399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <CheckCircle2 size={13} /> Active
+                  <span style={{ color: 'var(--text-muted)' }}>Device Posture Status</span>
+                  <span style={{ color: currentSelected.posture_status === 'COMPLIANT' ? '#34d399' : '#fbbf24', fontWeight: 600 }}>
+                    {currentSelected.posture_status || 'UNAVAILABLE'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Antivirus & EDR Agent</span>
-                  <span style={{ color: '#34d399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <CheckCircle2 size={13} /> Running
+                  <span style={{ color: 'var(--text-muted)' }}>Session Lifecycle Status</span>
+                  <span className="font-mono" style={{ color: currentSelected.status === 'ACTIVE' ? '#34d399' : '#fbbf24', fontWeight: 600 }}>
+                    {currentSelected.status || 'UNKNOWN'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Host Firewall</span>
-                  <span style={{ color: '#34d399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <CheckCircle2 size={13} /> Enforced
+                  <span style={{ color: 'var(--text-muted)' }}>Source Zone &amp; IP</span>
+                  <span className="font-mono" style={{ color: 'var(--text-cyan)', fontWeight: 600 }}>
+                    {currentSelected.source_zone || 'UNKNOWN'} ({currentSelected.source_ip || 'N/A'})
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Enterprise MDM Managed</span>
-                  <span style={{ color: '#34d399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <CheckCircle2 size={13} /> Enrolled
+                  <span style={{ color: 'var(--text-muted)' }}>Last Verified Activity</span>
+                  <span className="font-mono" style={{ color: 'var(--text-main)', fontWeight: 600 }}>
+                    {currentSelected.last_activity ? new Date(currentSelected.last_activity * 1000).toLocaleTimeString() : 'N/A'}
                   </span>
                 </div>
               </div>
@@ -1162,30 +2405,51 @@ function ContinuousAuthMonitor() {
                   <Key size={14} color="#06b6d4" /> Step-Up Multi-Factor Verification
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '10px' }}>
-                  Re-elevate trust score for access to Tier 4/5 sensitive workloads.
+                  Re-elevate trust score for your own active session.
                 </div>
-                
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input 
-                    type="text" 
-                    placeholder="Enter code: 123456" 
-                    value={mfaCode}
-                    onChange={e => setMfaCode(e.target.value)}
-                    style={{
-                      flex: 1,
-                      background: '#090d16',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '6px',
-                      padding: '8px 10px',
-                      color: '#fff',
-                      fontSize: '0.82rem',
-                      fontFamily: 'var(--font-mono)'
-                    }}
-                  />
-                  <button className="btn-primary" onClick={handleVerifyMfa}>
-                    Verify MFA
-                  </button>
-                </div>
+
+                {isOwnSession ? (
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="Enter 6-digit TOTP code"
+                      value={mfaCode}
+                      onChange={e => setMfaCode(e.target.value)}
+                      style={{
+                        flex: 1,
+                        background: '#090d16',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: '6px',
+                        padding: '8px 10px',
+                        color: '#fff',
+                        fontSize: '0.82rem',
+                        fontFamily: 'var(--font-mono)'
+                      }}
+                    />
+                    <button className="btn-primary" onClick={handleVerifyMfa} disabled={verifying}>
+                      {verifying ? 'Verifying...' : 'Verify MFA'}
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{
+                    fontSize: '0.75rem',
+                    color: '#94a3b8',
+                    padding: '8px 10px',
+                    background: 'rgba(15, 23, 42, 0.7)',
+                    border: '1px solid rgba(148, 163, 184, 0.25)',
+                    borderRadius: '6px'
+                  }}>
+                    Read-only monitoring view: MFA verification can only be completed by the owner of this session.
+                  </div>
+                )}
+
+                {mfaErrorMsg && (
+                  <div style={{ fontSize: '0.75rem', color: '#f87171', marginTop: '8px', fontWeight: 600 }}>
+                    {mfaErrorMsg}
+                  </div>
+                )}
                 {mfaSuccessMsg && (
                   <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '8px', fontWeight: 600 }}>
                     {mfaSuccessMsg}
@@ -1345,22 +2609,26 @@ function SimulatorConsole() {
         })}
       </div>
 
-      {lastScenarioResult && (
+      {lastScenarioResult && (() => {
+        const isError = lastScenarioResult.status === 'error';
+        return (
         <div className="glass-card" style={{
           background: 'rgba(9, 13, 22, 0.95)',
-          border: '1px solid var(--border-active)',
+          border: isError ? '1px solid rgba(244, 63, 94, 0.45)' : '1px solid var(--border-active)',
           padding: '20px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-cyan)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <TerminalIcon size={16} /> Live Simulation Execution Output
+            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: isError ? '#fda4af' : 'var(--text-cyan)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <TerminalIcon size={16} /> {isError ? 'Simulation Execution Rejected' : 'Live Simulation Execution Output'}
             </span>
-            <span className="badge badge-compliant">Telemetry Dispatched</span>
+            <span className={isError ? 'badge badge-deny' : 'badge badge-compliant'}>
+              {isError ? (lastScenarioResult.simulator_disabled ? 'Simulator Disabled (403)' : `Denied (${lastScenarioResult.status_code || 'Error'})`) : 'Telemetry Dispatched'}
+            </span>
           </div>
 
           <pre className="font-mono" style={{
             fontSize: '0.78rem',
-            color: '#34d399',
+            color: isError ? '#fda4af' : '#34d399',
             background: 'rgba(0,0,0,0.4)',
             padding: '14px',
             borderRadius: '8px',
@@ -1369,19 +2637,21 @@ function SimulatorConsole() {
             {JSON.stringify(lastScenarioResult, null, 2)}
           </pre>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
 
 // Tab 5: Policy Rules Editor
 function PolicyRulesEditor() {
-  const { policies, refreshData } = useZtna();
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newPolicy, setNewPolicy] = useState({
+  const { policies, telemetryLoading, endpointErrors, refreshData, authFetch } = useZtna();
+  const createDefaultPolicy = () => ({
     id: `POL-${Math.floor(Math.random() * 900 + 100)}`,
     resource: '/api/protected/research/vault',
     zone: 'ADMIN_CORE',
+    effect: 'ALLOW',
+    allowed_actions: ['GET'],
     min_trust: 85,
     required_roles: ['ADMIN'],
     require_mfa: true,
@@ -1390,20 +2660,126 @@ function PolicyRulesEditor() {
     description: 'R&D Intellectual Property Vault'
   });
 
-  const handleCreatePolicy = async (e) => {
+  const [modalMode, setModalMode] = useState(null); // null | 'create' | 'edit'
+  const [policyForm, setPolicyForm] = useState(createDefaultPolicy);
+  const [policyError, setPolicyError] = useState('');
+  const [policyActionError, setPolicyActionError] = useState('');
+  const [policyActionSuccess, setPolicyActionSuccess] = useState('');
+  const [submittingPolicy, setSubmittingPolicy] = useState(false);
+  const [deletingPolicyId, setDeletingPolicyId] = useState(null);
+  const submittingPolicyRef = useRef(false);
+  const deletingPolicyRef = useRef(false);
+
+  const openCreateModal = () => {
+    setPolicyError('');
+    setPolicyActionError('');
+    setPolicyForm(createDefaultPolicy());
+    setModalMode('create');
+  };
+
+  const openEditModal = (policy) => {
+    if (!policy || policy.protected) return;
+    setPolicyError('');
+    setPolicyActionError('');
+    setPolicyForm({
+      id: policy.id || '',
+      resource: policy.resource || '',
+      zone: policy.zone || 'ADMIN_CORE',
+      effect: policy.effect || 'ALLOW',
+      allowed_actions: Array.isArray(policy.allowed_actions) && policy.allowed_actions.length > 0 ? [...policy.allowed_actions] : ['GET'],
+      min_trust: typeof policy.min_trust === 'number' ? policy.min_trust : 85,
+      required_roles: Array.isArray(policy.required_roles) && policy.required_roles.length > 0 ? [...policy.required_roles] : ['ADMIN'],
+      require_mfa: Boolean(policy.require_mfa),
+      require_compliant_device: Boolean(policy.require_compliant_device),
+      sensitivity: policy.sensitivity || 'CONFIDENTIAL',
+      description: policy.description || '',
+    });
+    setModalMode('edit');
+  };
+
+  const toggleFormArrayItem = (field, item) => {
+    setPolicyForm(prev => {
+      const current = Array.isArray(prev[field]) ? prev[field] : [];
+      const exists = current.includes(item);
+      const next = exists ? current.filter(v => v !== item) : [...current, item];
+      return { ...prev, [field]: next };
+    });
+  };
+
+  const handleSubmitPolicy = async (e) => {
     e.preventDefault();
+    if (submittingPolicyRef.current) return;
+    setPolicyError('');
+    setPolicyActionSuccess('');
+
+    const validation = validatePolicyPayload(policyForm);
+    if (!validation.ok) {
+      setPolicyError(validation.error);
+      return;
+    }
+
+    const isEdit = modalMode === 'edit';
+    const url = isEdit ? `/api/policies/${encodeURIComponent(validation.payload.id)}` : '/api/policies';
+    const method = isEdit ? 'PUT' : 'POST';
+
+    submittingPolicyRef.current = true;
+    setSubmittingPolicy(true);
     try {
-      const res = await fetch('/api/policies', {
-        method: 'POST',
+      const res = await authFetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newPolicy)
+        body: JSON.stringify(validation.payload)
       });
+      if (res.status === 401) {
+        return;
+      }
+      const data = await res.json().catch(() => null);
       if (res.ok) {
-        setShowAddModal(false);
+        setModalMode(null);
+        setPolicyActionError('');
+        setPolicyActionSuccess(
+          (data && typeof data.message === 'string' && data.message) ||
+          `Policy ${validation.payload.id} ${isEdit ? 'updated' : 'created'} successfully.`
+        );
         await refreshData();
+      } else {
+        setPolicyError(
+          formatApiErrorDetail(data, `Policy ${isEdit ? 'update' : 'creation'} rejected (${res.status})`)
+        );
       }
     } catch (err) {
       console.error(err);
+      setPolicyError(err?.message || `Network error while ${isEdit ? 'updating' : 'creating'} Zero Trust policy.`);
+    } finally {
+      submittingPolicyRef.current = false;
+      setSubmittingPolicy(false);
+    }
+  };
+
+  const handleDeletePolicy = async (policy) => {
+    if (!policy || policy.protected || deletingPolicyRef.current) return;
+    setPolicyActionError('');
+    setPolicyActionSuccess('');
+    deletingPolicyRef.current = true;
+    setDeletingPolicyId(policy.id);
+    try {
+      const res = await authFetch(`/api/policies/${encodeURIComponent(policy.id)}`, { method: 'DELETE' });
+      if (res.status === 401) {
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (res.ok) {
+        setPolicyActionSuccess((data && typeof data.message === 'string' && data.message) || `Policy ${policy.id} deleted.`);
+        await refreshData();
+      } else {
+        setPolicyActionError(formatApiErrorDetail(data, `Policy deletion rejected (${res.status})`));
+      }
+    } catch (err) {
+      console.error(err);
+      setPolicyActionError(err?.message || `Network error while deleting policy ${policy.id}.`);
+    } finally {
+      deletingPolicyRef.current = false;
+      setDeletingPolicyId(null);
     }
   };
 
@@ -1415,7 +2791,7 @@ function PolicyRulesEditor() {
         </h3>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
           Zero Trust replaces perimeter firewalls with fine-grained software policies. 
-          Each resource specifies the exact required roles, device posture health, MFA condition, and minimum dynamic trust score.
+          Mandatory system policies are immutable/locked against deletion or weakening; custom policies require ADMIN trust ≥ 90 (POL-ADM-001 / POL-ADM-002).
         </p>
       </div>
 
@@ -1426,11 +2802,22 @@ function PolicyRulesEditor() {
             <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>Default-Deny Model Active</span>
           </div>
 
-          <button className="btn-primary" onClick={() => setShowAddModal(true)}>
+          <button className="btn-primary" onClick={openCreateModal}>
             <Plus size={14} />
             <span>Create Zero-Trust Policy</span>
           </button>
         </div>
+
+        {(policyActionError || endpointErrors?.policies) && (
+          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.78rem' }}>
+            {policyActionError || endpointErrors.policies}
+          </div>
+        )}
+        {policyActionSuccess && (
+          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#6ee7b7', fontSize: '0.78rem' }}>
+            {policyActionSuccess}
+          </div>
+        )}
 
         <div style={{ overflowX: 'auto' }}>
           <table className="ztna-table">
@@ -1442,14 +2829,38 @@ function PolicyRulesEditor() {
                 <th>Sensitivity</th>
                 <th>Min Trust Score</th>
                 <th>Required Roles</th>
-                <th>Posture & MFA</th>
+                <th>Posture &amp; MFA</th>
+                <th>Governance</th>
               </tr>
             </thead>
             <tbody>
-              {policies.map(p => (
+              {telemetryLoading && policies.length === 0 ? (
+                <tr>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
+                    Loading authenticated ABAC policies...
+                  </td>
+                </tr>
+              ) : policies.length === 0 ? (
+                <tr>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
+                    No policies available
+                  </td>
+                </tr>
+              ) : (
+                policies.map(p => (
                 <tr key={p.id}>
-                  <td className="font-mono" style={{ fontWeight: 700, color: '#38bdf8' }}>{p.id}</td>
-                  <td className="font-mono" style={{ fontSize: '0.78rem', color: '#fff' }}>{p.resource}</td>
+                  <td className="font-mono" style={{ fontWeight: 700, color: '#38bdf8' }}>
+                    {p.id}
+                    {p.effect === 'DENY' && (
+                      <span className="badge badge-deny" style={{ marginLeft: '6px', fontSize: '0.6rem', padding: '1px 5px' }}>DENY</span>
+                    )}
+                  </td>
+                  <td className="font-mono" style={{ fontSize: '0.78rem', color: '#fff' }}>
+                    <div>{p.resource}</div>
+                    {Array.isArray(p.allowed_actions) && (
+                      <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>{p.allowed_actions.join(', ')}</div>
+                    )}
+                  </td>
                   <td>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', fontWeight: 600 }}>
                       {p.zone}
@@ -1472,7 +2883,7 @@ function PolicyRulesEditor() {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                      {p.required_roles.map(r => (
+                      {(p.required_roles || []).map(r => (
                         <span key={r} style={{ fontSize: '0.68rem', padding: '1px 6px', background: 'rgba(255,255,255,0.06)', borderRadius: '4px', color: 'var(--text-main)' }}>
                           {r}
                         </span>
@@ -1489,14 +2900,43 @@ function PolicyRulesEditor() {
                       </span>
                     </div>
                   </td>
+                  <td>
+                    {p.protected ? (
+                      <span className="badge badge-stepup" style={{ fontSize: '0.64rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Mandatory protected system policy cannot be deleted or weakened">
+                        <Lock size={10} /> Mandatory (Locked)
+                      </span>
+                    ) : (
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => openEditModal(p)}
+                          disabled={deletingPolicyId === p.id}
+                          style={{ padding: '4px 8px', fontSize: '0.7rem' }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => handleDeletePolicy(p)}
+                          disabled={deletingPolicyId !== null}
+                          style={{ padding: '4px 8px', fontSize: '0.7rem', borderColor: 'rgba(244, 63, 94, 0.35)', color: '#fda4af' }}
+                        >
+                          {deletingPolicyId === p.id ? 'Deleting...' : 'Delete'}
+                        </button>
+                      </div>
+                    )}
+                  </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {showAddModal && (
+      {modalMode && (
         <div style={{
           position: 'fixed',
           top: 0,
@@ -1509,73 +2949,161 @@ function PolicyRulesEditor() {
           justifyContent: 'center',
           zIndex: 100
         }}>
-          <div className="glass-card" style={{ width: '480px', background: '#0f141f', border: '1px solid var(--border-active)' }}>
+          <div className="glass-card" style={{ width: '540px', maxWidth: '94vw', maxHeight: '90vh', overflowY: 'auto', background: '#0f141f', border: '1px solid var(--border-active)' }}>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', marginBottom: '14px' }}>
-              Add Zero Trust ABAC Policy
+              {modalMode === 'edit' ? `Edit Custom Policy (${policyForm.id})` : 'Add Zero Trust ABAC Policy'}
             </h3>
-            <form onSubmit={handleCreatePolicy} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <form onSubmit={handleSubmitPolicy} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Policy ID (POL-...)</label>
+                  <input
+                    type="text"
+                    value={policyForm.id}
+                    disabled={modalMode === 'edit'}
+                    onChange={e => setPolicyForm({ ...policyForm, id: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: modalMode === 'edit' ? '#111827' : '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Effect</label>
+                  <select
+                    value={policyForm.effect}
+                    onChange={e => setPolicyForm({ ...policyForm, effect: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                  >
+                    <option value="ALLOW">ALLOW</option>
+                    <option value="DENY">DENY</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Resource URI</label>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Resource URI (/api/...)</label>
                 <input 
                   type="text" 
-                  value={newPolicy.resource} 
-                  onChange={e => setNewPolicy({ ...newPolicy, resource: e.target.value })}
+                  value={policyForm.resource}
+                  onChange={e => setPolicyForm({ ...policyForm, resource: e.target.value })}
                   style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                  required
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
                 <div>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Zone</label>
                   <select 
-                    value={newPolicy.zone} 
-                    onChange={e => setNewPolicy({ ...newPolicy, zone: e.target.value })}
+                    value={policyForm.zone}
+                    onChange={e => setPolicyForm({ ...policyForm, zone: e.target.value })}
                     style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
                   >
-                    <option value="DMZ_PUBLIC">DMZ_PUBLIC</option>
-                    <option value="USER_CORPORATE">USER_CORPORATE</option>
-                    <option value="HR_ZONE">HR_ZONE</option>
-                    <option value="FINANCE_ZONE">FINANCE_ZONE</option>
-                    <option value="ADMIN_CORE">ADMIN_CORE</option>
+                    {SUPPORTED_NETWORK_ZONES.map(z => (
+                      <option key={z} value={z}>{z}</option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Min Trust Score</label>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Sensitivity</label>
+                  <select
+                    value={policyForm.sensitivity}
+                    onChange={e => setPolicyForm({ ...policyForm, sensitivity: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                  >
+                    {SUPPORTED_POLICY_SENSITIVITIES.map(s => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Min Trust (0–100)</label>
                   <input 
                     type="number" 
-                    value={newPolicy.min_trust} 
-                    onChange={e => setNewPolicy({ ...newPolicy, min_trust: parseInt(e.target.value) })}
+                    min={0}
+                    max={100}
+                    value={policyForm.min_trust}
+                    onChange={e => setPolicyForm({ ...policyForm, min_trust: e.target.value === '' ? '' : Number(e.target.value) })}
                     style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                    required
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '16px', margin: '6px 0' }}>
+              <div>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '6px' }}>Allowed HTTP Actions</label>
+                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                  {SUPPORTED_POLICY_ACTIONS.map(act => (
+                    <label key={act} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={(policyForm.allowed_actions || []).includes(act)}
+                        onChange={() => toggleFormArrayItem('allowed_actions', act)}
+                      />
+                      {act}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '6px' }}>Required Roles</label>
+                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                  {SUPPORTED_POLICY_ROLES.map(role => (
+                    <label key={role} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={(policyForm.required_roles || []).includes(role)}
+                        onChange={() => toggleFormArrayItem('required_roles', role)}
+                      />
+                      {role}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Description</label>
+                <input
+                  type="text"
+                  value={policyForm.description}
+                  onChange={e => setPolicyForm({ ...policyForm, description: e.target.value })}
+                  style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '16px', margin: '4px 0' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   <input 
                     type="checkbox" 
-                    checked={newPolicy.require_compliant_device} 
-                    onChange={e => setNewPolicy({ ...newPolicy, require_compliant_device: e.target.checked })} 
+                    checked={policyForm.require_compliant_device}
+                    onChange={e => setPolicyForm({ ...policyForm, require_compliant_device: e.target.checked })}
                   />
                   Require Compliant Device
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   <input 
                     type="checkbox" 
-                    checked={newPolicy.require_mfa} 
-                    onChange={e => setNewPolicy({ ...newPolicy, require_mfa: e.target.checked })} 
+                    checked={policyForm.require_mfa}
+                    onChange={e => setPolicyForm({ ...policyForm, require_mfa: e.target.checked })}
                   />
                   Require Step-Up MFA
                 </label>
               </div>
 
+              {policyError && (
+                <div style={{ padding: '8px 10px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.76rem' }}>
+                  {policyError}
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowAddModal(false)}>
+                <button type="button" className="btn-secondary" onClick={() => setModalMode(null)} disabled={submittingPolicy}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
-                  Deploy Policy
+                <button type="submit" className="btn-primary" disabled={submittingPolicy}>
+                  {submittingPolicy ? 'Submitting...' : modalMode === 'edit' ? 'Save Policy Changes' : 'Deploy Policy'}
                 </button>
               </div>
             </form>
@@ -1588,58 +3116,202 @@ function PolicyRulesEditor() {
 
 // Tab 6: Security & Compliance Reports
 function SecurityReports() {
+  const { authFetch } = useZtna();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [reportError, setReportError] = useState('');
+  const [downloadingCsv, setDownloadingCsv] = useState(false);
+  const [csvNotice, setCsvNotice] = useState({ status: 'idle', message: '' });
+  const mountedRef = useRef(true);
+  const downloadingCsvRef = useRef(false);
+
+  const loadReport = async () => {
+    setLoading(true);
+    try {
+      const res = await authFetch('/api/reports/nist');
+      if (!mountedRef.current || res.status === 401) {
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setReport(null);
+        setReportError(formatApiErrorDetail(data, `Compliance report access denied (${res.status})`));
+        return;
+      }
+      if (!validateNistReportPayload(data)) {
+        setReport(null);
+        setReportError('Received malformed NIST compliance report payload from backend.');
+        return;
+      }
+      setReport(data);
+      setReportError('');
+    } catch (err) {
+      console.error(err);
+      if (mountedRef.current) {
+        setReport(null);
+        setReportError(err?.message || 'Failed to fetch NIST compliance report.');
+      }
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetch('/api/reports/nist')
-      .then(res => res.json())
-      .then(data => {
-        setReport(data);
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error(err);
-        setLoading(false);
-      });
+    mountedRef.current = true;
+    loadReport();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
-  const handleDownloadCsv = () => {
-    window.open('/api/reports/logs/csv', '_blank');
+  const handleDownloadCsv = async () => {
+    if (downloadingCsvRef.current) return;
+    downloadingCsvRef.current = true;
+    setDownloadingCsv(true);
+    setCsvNotice({ status: 'loading', message: 'Preparing authenticated CSV export...' });
+    let objectUrl = null;
+    try {
+      const res = await authFetch('/api/reports/logs/csv');
+      if (res.status === 401) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        setCsvNotice({
+          status: 'error',
+          message: formatApiErrorDetail(errData, `CSV export denied (${res.status})`),
+        });
+        return;
+      }
+      const contentType = res.headers.get('Content-Type') || '';
+      if (!isSafeCsvContentType(contentType)) {
+        setCsvNotice({
+          status: 'error',
+          message: `Unexpected content type '${contentType}' returned instead of CSV.`,
+        });
+        return;
+      }
+      const rawBlob = await res.blob();
+      if (!rawBlob || rawBlob.size === 0) {
+        setCsvNotice({ status: 'error', message: 'Backend returned an empty CSV export.' });
+        return;
+      }
+      const csvBlob = new Blob([rawBlob], { type: 'text/csv;charset=utf-8' });
+      const filename = extractCsvFilenameFromHeaders(res.headers, 'ztna_audit_logs.csv');
+      objectUrl = window.URL.createObjectURL(csvBlob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (mountedRef.current) {
+        setCsvNotice({ status: 'success', message: `Downloaded ${filename}` });
+      }
+    } catch (err) {
+      console.error(err);
+      if (mountedRef.current) {
+        setCsvNotice({ status: 'error', message: err?.message || 'Failed to download authenticated CSV audit logs.' });
+      }
+    } finally {
+      if (objectUrl) {
+        window.URL.revokeObjectURL(objectUrl);
+      }
+      downloadingCsvRef.current = false;
+      if (mountedRef.current) {
+        setDownloadingCsv(false);
+      }
+    }
   };
 
   const handlePrint = () => {
     window.print();
   };
 
-  if (loading) {
+  if (loading && !report) {
     return <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Generating Security Audit Report...</div>;
   }
+
+  const tenetsList = Array.isArray(report?.nist_tenets) ? report.nist_tenets : [];
+  const evalLatency = report?.telemetry_summary?.avg_policy_evaluation_latency_ms;
 
   return (
     <div style={{ padding: '24px 28px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '22px' }}>
         <div>
           <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#fff' }}>
-            NIST SP 800-207 Zero Trust Security & Performance Audit
+            NIST SP 800-207 Zero Trust Security &amp; Performance Audit
           </h3>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Report ID: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{report?.report_id}</span> • Generated: {report?.generated_at}
-          </p>
+          {report ? (
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              Report ID: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{report.report_id}</span> • Generated: {report.generated_at}
+            </p>
+          ) : (
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
+              Authenticated report unavailable (requires POL-REP-001, trust ≥ 85).
+            </p>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: '10px' }}>
-          <button className="btn-secondary" onClick={handleDownloadCsv}>
-            <Download size={14} />
-            <span>Export CSV Logs</span>
+          <button className="btn-secondary" onClick={loadReport} disabled={loading}>
+            <RefreshCw size={14} />
+            <span>{loading ? 'Refreshing...' : 'Refresh Report'}</span>
           </button>
-          <button className="btn-primary" onClick={handlePrint}>
+          <button className="btn-secondary" onClick={handleDownloadCsv} disabled={downloadingCsv}>
+            <Download size={14} />
+            <span>{downloadingCsv ? 'Exporting CSV...' : 'Export CSV Logs'}</span>
+          </button>
+          <button className="btn-primary" onClick={handlePrint} disabled={!report}>
             <Printer size={14} />
             <span>Print Compliance Report</span>
           </button>
         </div>
       </div>
 
+      {reportError && (
+        <div className="glass-card" style={{ marginBottom: '18px', borderColor: 'rgba(244, 63, 94, 0.45)', background: 'rgba(244, 63, 94, 0.08)', color: '#fda4af', fontSize: '0.82rem' }}>
+          {reportError}
+        </div>
+      )}
+
+      {csvNotice.status !== 'idle' && (
+        <div
+          className="glass-card"
+          style={{
+            marginBottom: '18px',
+            borderColor: csvNotice.status === 'success'
+              ? 'rgba(16, 185, 129, 0.4)'
+              : csvNotice.status === 'error'
+              ? 'rgba(244, 63, 94, 0.45)'
+              : 'rgba(56, 189, 248, 0.35)',
+            background: csvNotice.status === 'success'
+              ? 'rgba(16, 185, 129, 0.08)'
+              : csvNotice.status === 'error'
+              ? 'rgba(244, 63, 94, 0.08)'
+              : 'rgba(56, 189, 248, 0.08)',
+            color: csvNotice.status === 'success'
+              ? '#6ee7b7'
+              : csvNotice.status === 'error'
+              ? '#fda4af'
+              : '#7dd3fc',
+            fontSize: '0.82rem'
+          }}
+        >
+          {csvNotice.message}
+        </div>
+      )}
+
+      {!report ? (
+        <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-dim)', fontSize: '0.84rem' }}>
+          {reportError
+            ? 'NIST SP 800-207 compliance scorecard cannot be displayed until backend authorization succeeds.'
+            : 'No NIST SP 800-207 report data returned.'}
+        </div>
+      ) : (
+      <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '18px', marginBottom: '24px' }}>
         <div className="glass-card" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
           <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
@@ -1647,8 +3319,8 @@ function SecurityReports() {
           </div>
           <div>
             <div className="kpi-label">NIST SP 800-207 Score</div>
-            <div className="kpi-value" style={{ color: '#34d399' }}>{report?.overall_compliance_percentage}%</div>
-            <div className="kpi-subtext" style={{ color: 'var(--text-emerald)' }}>Level 4 Mature Zero Trust</div>
+            <div className="kpi-value" style={{ color: '#34d399' }}>{report.overall_compliance_percentage}%</div>
+            <div className="kpi-subtext" style={{ color: 'var(--text-emerald)' }}>{report.overall_rating || 'Backend Verified'}</div>
           </div>
         </div>
 
@@ -1658,8 +3330,12 @@ function SecurityReports() {
           </div>
           <div>
             <div className="kpi-label">PDP Evaluation Latency</div>
-            <div className="kpi-value" style={{ color: '#38bdf8' }}>{report?.telemetry_summary?.avg_policy_evaluation_latency_ms} ms</div>
-            <div className="kpi-subtext">Sub-2ms continuous decision loop</div>
+            <div className="kpi-value" style={{ color: '#38bdf8' }}>
+              {typeof evalLatency === 'number' ? `${evalLatency} ms` : 'N/A'}
+            </div>
+            <div className="kpi-subtext">
+              {report.telemetry_summary?.total_requests_evaluated ?? 0} evaluated requests
+            </div>
           </div>
         </div>
 
@@ -1669,8 +3345,8 @@ function SecurityReports() {
           </div>
           <div>
             <div className="kpi-label">Enforced Perimeters</div>
-            <div className="kpi-value" style={{ color: '#fff' }}>7 / 7 Tenets</div>
-            <div className="kpi-subtext">Zero Trust Tenets Fully Addressed</div>
+            <div className="kpi-value" style={{ color: '#fff' }}>{tenetsList.length} Tenets</div>
+            <div className="kpi-subtext">{report.framework || 'NIST SP 800-207'}</div>
           </div>
         </div>
       </div>
@@ -1680,6 +3356,11 @@ function SecurityReports() {
           NIST Special Publication 800-207 Tenet Implementation Scorecard
         </h4>
 
+        {tenetsList.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+            No NIST tenets returned by backend report generator.
+          </div>
+        ) : (
         <div style={{ overflowX: 'auto' }}>
           <table className="ztna-table">
             <thead>
@@ -1692,7 +3373,7 @@ function SecurityReports() {
               </tr>
             </thead>
             <tbody>
-              {report?.nist_tenets?.map(t => (
+              {tenetsList.map(t => (
                 <tr key={t.tenet_number}>
                   <td className="font-mono" style={{ fontWeight: 700, color: '#06b6d4' }}>
                     Tenet #{t.tenet_number}
@@ -1718,7 +3399,10 @@ function SecurityReports() {
             </tbody>
           </table>
         </div>
+        )}
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -1727,7 +3411,6 @@ function SecurityReports() {
 // 4. Demo Banking Application (Client Side)
 // ==========================================
 function DemoBankApp({ onSwitchView }) {
-  const { runScenario } = useZtna();
   const [token, setToken] = useState(null);
   const [username, setUsername] = useState('bob_finance');
   const [password, setPassword] = useState('');
@@ -1795,18 +3478,6 @@ function DemoBankApp({ onSwitchView }) {
         alert('Wire Transfer Dispatched! ZTNA authorized the transaction.');
       }
     } catch(e) {}
-  };
-
-  const triggerAttack = async (type) => {
-    const res = await runScenario(type, username);
-    if (type === 'impossible_travel') {
-      alert(`⚠️ ZTNA ANOMALY DETECTED!\n\nGeo-velocity impossible travel anomaly recorded for ${username} (US to Japan in 2 minutes).\nTrust score dropped to ${res?.trust_score_impact || '36/100'}.\nSession status changed to STEP_UP_REQUIRED.\nAll critical actions (wire transfers) are now restricted.`);
-    } else if (type === 'posture_degrade') {
-      setSessionReason("Device health dropped below corporate baseline: Antivirus service disabled & rootkit signature detected.");
-      setSessionTerminated(true);
-    } else if (type === 'lateral_attack') {
-      alert("⚠️ LATERAL BREACH INTERCEPTED!\n\nMicro-segmentation gateway dropped unauthorized direct TCP connection attempt to core Finance database (Port 5432).");
-    }
   };
 
   if (sessionTerminated) {
@@ -1924,35 +3595,27 @@ function DemoBankApp({ onSwitchView }) {
                 Dispatch Transfer
               </button>
             </div>
-            <p style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '10px' }}>* Transfers require ZTNA Trust Score >= 88.</p>
+            <p style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '10px' }}>* Transfers require ZTNA Trust Score &gt;= 88.</p>
           </div>
         </div>
         
-        {/* Attacker / ZTNA Simulation Side Panel */}
-        <div style={{ width: '350px', background: '#1e293b', borderLeft: '1px solid #334155', padding: '25px', color: '#fff', display: 'flex', flexDirection: 'column' }}>
-          <h3 style={{ fontSize: '1.1rem', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px', color: '#f87171' }}>
-            <Flame size={18} /> Attack Simulation Panel
+        {/* Read-Only Zero Trust Enforcement Notice (Simulator Controls Restricted to SOC Admin) */}
+        <div style={{ width: '350px', background: '#1e293b', borderLeft: '1px solid #334155', padding: '25px', color: '#fff', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <h3 style={{ fontSize: '1.1rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px', color: '#38bdf8' }}>
+            <ShieldCheck size={18} /> Zero Trust Session Guard
           </h3>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '25px', lineHeight: '1.4' }}>
-            Use these tools to simulate malicious activity. ZTNA will detect this in real-time and revoke your session instantly.
+          <p style={{ fontSize: '0.82rem', color: '#cbd5e1', lineHeight: '1.5', margin: 0 }}>
+            Continuous posture, network-zone, and trust enforcement is active on this Client Portal session.
           </p>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            <button onClick={() => triggerAttack('impossible_travel')} style={{ padding: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '6px', color: '#fca5a5', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Simulate Impossible Travel</span>
-              <span style={{ fontSize: '0.7rem' }}>Triggers login from Japan while you are in US.</span>
-            </button>
-            
-            <button onClick={() => triggerAttack('posture_degrade')} style={{ padding: '12px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: '6px', color: '#fcd34d', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Disable Antivirus (Posture)</span>
-              <span style={{ fontSize: '0.7rem' }}>Drops device posture health instantly.</span>
-            </button>
-            
-            <button onClick={() => triggerAttack('lateral_attack')} style={{ padding: '12px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.4)', borderRadius: '6px', color: '#d8b4fe', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>Attempt Lateral Movement</span>
-              <span style={{ fontSize: '0.7rem' }}>Bypass proxy and access Admin Zone directly.</span>
-            </button>
+          <div style={{ padding: '12px', background: 'rgba(15, 23, 42, 0.75)', border: '1px solid #334155', borderRadius: '8px', fontSize: '0.78rem', color: '#94a3b8', lineHeight: '1.5' }}>
+            Attack scenario simulations require an authenticated <strong style={{ color: '#fff' }}>SOC Admin</strong> session with MFA verified (<span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>POL-SIM-001</span>) and cannot be triggered from Finance client sessions.
           </div>
+          <button
+            onClick={onSwitchView}
+            style={{ padding: '10px 14px', background: '#06b6d4', border: 'none', color: '#fff', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+          >
+            Open SOC Admin Portal
+          </button>
         </div>
       </div>
     </div>
@@ -1960,11 +3623,215 @@ function DemoBankApp({ onSwitchView }) {
 }
 
 // ==========================================
-// 5. Master Application Shell
+// 5. SOC Admin Authentication Gate & App Shell
 // ==========================================
-function App() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
+function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
+  const { authSession, validatingAuth, authError, loginAdmin, verifyAdminMfa, logoutAdmin } = useZtna();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const isStepUpPending = Boolean(
+    !validatingAuth &&
+    authSession &&
+    authSession.token &&
+    authSession.role === 'ADMIN' &&
+    authSession.sessionStatus === 'STEP_UP_REQUIRED'
+  );
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const result = await loginAdmin({ username, password });
+      if (!result.ok) {
+        setFormError(result.error || 'Authentication failed.');
+      } else {
+        setPassword('');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMfaSubmit = async (e) => {
+    e.preventDefault();
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const result = await verifyAdminMfa(mfaCode);
+      if (!result.ok) {
+        setFormError(result.error || 'MFA verification failed.');
+      } else {
+        setMfaCode('');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelStepUp = async () => {
+    setFormError('');
+    setMfaCode('');
+    await logoutAdmin();
+  };
+
+  if (validatingAuth) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center', background: '#050810', gap: '14px' }}>
+        <ShieldCheck size={42} color="#06b6d4" />
+        <h2 style={{ color: '#fff', fontSize: '1.15rem', margin: 0 }}>Validating Zero Trust SOC Session...</h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', margin: 0 }}>Verifying active token, role clearance, and device binding.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center', background: '#050810', padding: '24px' }}>
+      <div className="glass-card" style={{ width: '430px', maxWidth: '100%', padding: '32px', background: '#0f172a', border: '1px solid #334155' }}>
+        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+          <ShieldCheck size={44} color="#06b6d4" style={{ marginBottom: '12px' }} />
+          <h2 style={{ color: '#fff', fontSize: '1.35rem', margin: '0 0 6px 0' }}>
+            {isStepUpPending ? 'SOC Admin Step-Up MFA' : 'SOC Admin Authentication'}
+          </h2>
+          <p style={{ color: '#94a3b8', fontSize: '0.82rem', margin: 0, lineHeight: 1.45 }}>
+            {isStepUpPending
+              ? 'Zero Trust requires verified TOTP MFA before unlocking telemetry streams, SIEM logs, or policy controls.'
+              : 'Sign in with an authorized ADMIN identity. Telemetry polling and WebSockets stay locked until MFA is verified.'}
+          </p>
+        </div>
+
+        {(formError || authError) && (
+          <div style={{
+            background: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid rgba(239, 68, 68, 0.4)',
+            color: '#fca5a5',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            fontSize: '0.8rem',
+            marginBottom: '16px',
+            lineHeight: 1.4
+          }}>
+            {formError || authError}
+          </div>
+        )}
+
+        {isStepUpPending ? (
+          <form onSubmit={handleMfaSubmit}>
+            <div style={{
+              background: 'rgba(2, 132, 199, 0.1)',
+              border: '1px solid rgba(56, 189, 248, 0.25)',
+              borderRadius: '8px',
+              padding: '12px',
+              marginBottom: '18px',
+              fontSize: '0.78rem',
+              color: '#cbd5e1',
+              lineHeight: 1.5
+            }}>
+              <div><strong style={{ color: '#fff' }}>Operator:</strong> <span className="font-mono">{authSession.username}</span> ({authSession.role})</div>
+              <div><strong style={{ color: '#fff' }}>Device ID:</strong> <span className="font-mono">{authSession.deviceId || 'N/A'}</span></div>
+              <div><strong style={{ color: '#fff' }}>Session Status:</strong> <span className="font-mono" style={{ color: '#fbbf24' }}>{authSession.sessionStatus}</span></div>
+            </div>
+
+            <div style={{ marginBottom: '18px' }}>
+              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+                6-Digit TOTP Code
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Enter 6-digit authenticator code"
+                value={mfaCode}
+                onChange={e => setMfaCode(e.target.value)}
+                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff', fontFamily: 'monospace', letterSpacing: '0.2em', textAlign: 'center', fontSize: '1.05rem' }}
+                autoFocus
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{ width: '100%', padding: '12px', background: '#06b6d4', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', fontSize: '0.95rem', marginBottom: '10px' }}
+            >
+              {submitting ? 'Verifying TOTP...' : 'Verify MFA & Unlock SOC'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCancelStepUp}
+              disabled={submitting}
+              style={{ width: '100%', padding: '10px', background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '8px', cursor: 'pointer', fontSize: '0.84rem' }}
+            >
+              Cancel & Sign Out
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleLoginSubmit}>
+            <div style={{ marginBottom: '14px' }}>
+              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+                Admin Username
+              </label>
+              <input
+                type="text"
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                placeholder="e.g. alice_admin"
+                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }}
+                autoFocus
+                required
+              />
+            </div>
+
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+                Password
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="Enter password"
+                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }}
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{ width: '100%', padding: '12px', background: '#06b6d4', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', fontSize: '0.95rem' }}
+            >
+              {submitting ? 'Authenticating...' : 'Authenticate to SOC'}
+            </button>
+          </form>
+        )}
+
+        <div style={{ marginTop: '20px', paddingTop: '14px', borderTop: '1px solid #1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
+          <button onClick={onBackLanding} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}>
+            &larr; Mode Selector
+          </button>
+          <button onClick={onOpenBank} style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', padding: 0 }}>
+            Open Client Bank Portal &rarr;
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SocDashboardPortal({ activeTab, setActiveTab, onSwitchView, onBackLanding }) {
+  const { isSocAuthenticated, endpointErrors } = useZtna();
+
+  if (!isSocAuthenticated) {
+    return <SocAdminAuthGate onBackLanding={onBackLanding} onOpenBank={onSwitchView} />;
+  }
+
+  const activeEndpointErrors = Object.entries(endpointErrors || {});
 
   const renderTabContent = () => {
     switch (activeTab) {
@@ -1977,6 +3844,36 @@ function App() {
       default: return <SocOverview setActiveTab={setActiveTab} />;
     }
   };
+
+  return (
+    <div className="app-container">
+      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <main className="main-content">
+        <Topbar activeTab={activeTab} onSwitchView={onSwitchView} />
+        {activeEndpointErrors.length > 0 && (
+          <div style={{
+            margin: '16px 28px 0 28px',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            background: 'rgba(245, 158, 11, 0.1)',
+            border: '1px solid rgba(245, 158, 11, 0.35)',
+            color: '#fcd34d',
+            fontSize: '0.78rem',
+            lineHeight: 1.45
+          }}>
+            <strong>Zero Trust Authorization Notice (403):</strong>{' '}
+            {activeEndpointErrors.map(([k, msg]) => `[${k}] ${msg}`).join(' | ')}
+          </div>
+        )}
+        {renderTabContent()}
+      </main>
+    </div>
+  );
+}
+
+function App() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
 
   if (viewMode === 'landing') {
     return (
@@ -2003,23 +3900,18 @@ function App() {
     );
   }
 
-  if (viewMode === 'bank') {
-    return (
-      <ZtnaProvider>
-        <DemoBankApp onSwitchView={() => setViewMode('soc')} />
-      </ZtnaProvider>
-    );
-  }
-
   return (
-    <ZtnaProvider>
-      <div className="app-container">
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
-        <main className="main-content">
-          <Topbar activeTab={activeTab} onSwitchView={() => setViewMode('bank')} />
-          {renderTabContent()}
-        </main>
-      </div>
+    <ZtnaProvider socActive={viewMode === 'soc'}>
+      {viewMode === 'bank' ? (
+        <DemoBankApp onSwitchView={() => setViewMode('soc')} />
+      ) : (
+        <SocDashboardPortal
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          onSwitchView={() => setViewMode('bank')}
+          onBackLanding={() => setViewMode('landing')}
+        />
+      )}
     </ZtnaProvider>
   );
 }
