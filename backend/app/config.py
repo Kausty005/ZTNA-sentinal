@@ -2,6 +2,7 @@
 Configuration and constants for Zero Trust Network Access (ZTNA) Controller.
 """
 from typing import Dict, List, Any, Optional
+import ipaddress
 import logging
 import os
 import secrets
@@ -130,6 +131,71 @@ def resolve_simulator_enabled(
     return bool(requested)
 
 
+def resolve_demo_mfa_bootstrap_enabled(
+    enabled: Optional[str] = None,
+    env: Optional[str] = None,
+) -> bool:
+    """
+    Resolve ZTNA_BOOTSTRAP_DEMO_MFA safely across environments.
+    Always defaults to disabled, fails closed in production and unknown envs,
+    and permits bootstrap only in development/demo/test environments when opted in.
+    """
+    resolved_env = (env if env is not None else os.getenv("ZTNA_ENV", ZTNA_ENV)).strip().lower()
+    raw_value = (enabled if enabled is not None else os.getenv("ZTNA_BOOTSTRAP_DEMO_MFA", "")).strip()
+
+    requested: Optional[bool] = None
+    if raw_value:
+        normalized = raw_value.lower()
+        if normalized in _BOOLEAN_TRUE_VALUES:
+            requested = True
+        elif normalized in _BOOLEAN_FALSE_VALUES:
+            requested = False
+        else:
+            raise ValueError(
+                f"Invalid ZTNA_BOOTSTRAP_DEMO_MFA value '{raw_value}'; expected a boolean ('true' or 'false')."
+            )
+
+    if resolved_env in _PRODUCTION_ENVS or resolved_env not in _SIMULATOR_ALLOWED_ENVS:
+        if requested is True:
+            msg = (
+                f"ZTNA_BOOTSTRAP_DEMO_MFA=true ignored for environment '{resolved_env}'; "
+                "failing closed with demo MFA bootstrap disabled."
+            )
+            logger.warning(msg)
+            warnings.warn(msg, UserWarning, stacklevel=2)
+        return False
+
+    return bool(requested)
+
+
+def resolve_trusted_proxy_networks(
+    proxies: Optional[str] = None,
+) -> List[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """
+    Parse explicit validated IPv4/IPv6 addresses or CIDR networks for reverse proxies
+    via ZTNA_TRUSTED_PROXY_IPS. Defaults to empty list and rejects wildcards/default routes.
+    """
+    raw_value = proxies if proxies is not None else os.getenv("ZTNA_TRUSTED_PROXY_IPS", "")
+    if not isinstance(raw_value, str):
+        raise ValueError("ZTNA_TRUSTED_PROXY_IPS must be a comma-separated string of IPs or CIDRs.")
+    if not raw_value.strip():
+        return []
+
+    networks: List[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in raw_value.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            raise ValueError("ZTNA_TRUSTED_PROXY_IPS must not contain empty entries.")
+        if "*" in cleaned:
+            raise ValueError(f"Wildcard trusted proxy entry '{cleaned}' is not permitted.")
+        net = ipaddress.ip_network(cleaned, strict=False)
+        if net.prefixlen == 0:
+            raise ValueError(f"Default-route trusted proxy '{cleaned}' is not permitted.")
+        if net not in networks:
+            networks.append(net)
+    return networks
+
+
 def _validate_cors_origin(origin: str) -> str:
     """Validate an explicit HTTP(S) CORS origin without wildcards, paths, or credentials."""
     cleaned = origin.strip()
@@ -185,6 +251,8 @@ def resolve_cors_origins(
 
 
 ZTNA_ENABLE_SIMULATOR = resolve_simulator_enabled()
+ZTNA_BOOTSTRAP_DEMO_MFA = resolve_demo_mfa_bootstrap_enabled()
+ZTNA_TRUSTED_PROXY_NETWORKS = resolve_trusted_proxy_networks()
 CORS_ALLOWED_ORIGINS = resolve_cors_origins()
 
 # Micro-segmentation Network Zone Definitions

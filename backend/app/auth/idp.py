@@ -317,7 +317,7 @@ class IdentityProvider:
         }
 
     @staticmethod
-    def enroll_mfa(username: str) -> Dict[str, Any]:
+    def enroll_mfa(username: str, secret_override: Optional[str] = None) -> Dict[str, Any]:
         """
         Enroll a user in RFC 6238 TOTP MFA or migrate an invalid placeholder secret.
         Does not silently rotate an already valid enrolled secret.
@@ -342,7 +342,17 @@ class IdentityProvider:
                 }
 
             migrated_placeholder = bool(existing_secret) and _decode_totp_secret(existing_secret) is None
-            new_secret = _generate_totp_secret()
+            if secret_override is not None:
+                if _decode_totp_secret(secret_override) is None:
+                    return {
+                        "enrolled": False,
+                        "username": username,
+                        "error": "Invalid Base32 TOTP secret override",
+                        "reason": "INVALID_SECRET",
+                    }
+                new_secret = secret_override
+            else:
+                new_secret = _generate_totp_secret()
             user["mfa_secret"] = new_secret
             user["mfa_enabled"] = True
             user["last_totp_step"] = None

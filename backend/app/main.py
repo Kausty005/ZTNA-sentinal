@@ -1,7 +1,8 @@
 """
 Zero Trust Network Access (ZTNA) Controller & Policy Enforcement Gateway.
-Enterprise Prototype for CDAC Sem 5 Cybersecurity Project.
+Continuous Authentication, Dynamic Authorization, Micro-Segmentation, and SIEM Telemetry Engine.
 """
+from contextlib import asynccontextmanager
 from typing import Dict, Any, List, Optional
 import ipaddress
 import os
@@ -44,10 +45,17 @@ from .workloads import services
 from .simulator.scenarios import ScenarioSimulator
 from .reports.generator import ReportGenerator
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    bootstrap_demo_mfa_secrets()
+    yield
+
+
 app = FastAPI(
     title="Zero Trust Network Access (ZTNA) Enterprise Controller",
     description="Continuous Authentication, Dynamic Authorization, Software-Defined Micro-Segmentation, and SIEM Telemetry",
-    version="2.0.0"
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
 # Enable CORS only for explicitly configured, non-wildcard origins
@@ -267,6 +275,79 @@ def _is_simulator_enabled() -> bool:
     return bool(config.ZTNA_ENABLE_SIMULATOR)
 
 
+def _is_demo_mfa_bootstrap_enabled() -> bool:
+    """Resolve dev/demo/test-only demo TOTP bootstrapping with strict fail-closed defaults."""
+    active_env = os.getenv("ZTNA_ENV", config.ZTNA_ENV).strip().lower()
+    if active_env in {"production", "prod"}:
+        return False
+    if "ZTNA_BOOTSTRAP_DEMO_MFA" in os.environ:
+        try:
+            return config.resolve_demo_mfa_bootstrap_enabled()
+        except ValueError:
+            return False
+    return bool(config.ZTNA_BOOTSTRAP_DEMO_MFA)
+
+
+def bootstrap_demo_mfa_secrets() -> Dict[str, Any]:
+    """
+    Opt-in, dev/demo/test-only bootstrapping of genuine RFC 6238 TOTP secrets for built-in
+    MFA demo users (`alice_admin`, `bob_finance`). Provisioning URIs print ONLY to local stdout.
+    """
+    if not _is_demo_mfa_bootstrap_enabled():
+        return {}
+
+    env_overrides = {
+        "alice_admin": os.getenv("ZTNA_DEMO_ADMIN_TOTP_SECRET", "").strip() or None,
+        "bob_finance": os.getenv("ZTNA_DEMO_FINANCE_TOTP_SECRET", "").strip() or None,
+    }
+    bootstrapped: Dict[str, Any] = {}
+    for uname, override in env_overrides.items():
+        res = IdentityProvider.enroll_mfa(uname, secret_override=override)
+        if res.get("enrolled"):
+            bootstrapped[uname] = res
+            print(
+                f"[ZTNA-DEMO-MFA] user={uname} secret={res['secret']} uri={res['provisioning_uri']}",
+                flush=True,
+            )
+    return bootstrapped
+
+
+def _get_trusted_proxy_networks() -> List[Any]:
+    if "ZTNA_TRUSTED_PROXY_IPS" in os.environ:
+        try:
+            return config.resolve_trusted_proxy_networks()
+        except ValueError:
+            return []
+    return list(config.ZTNA_TRUSTED_PROXY_NETWORKS)
+
+
+def _is_ip_in_networks(ip_str: Optional[str], networks: List[Any]) -> bool:
+    if not ip_str or not networks:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    return any(addr in net for net in networks)
+
+
+def _extract_forwarded_client_ip(request: Optional[HTTPConnection], trusted_networks: List[Any]) -> Optional[str]:
+    if not request or not trusted_networks:
+        return None
+    raw_xff = request.headers.get("x-forwarded-for", "")
+    if not raw_xff.strip():
+        return None
+    hops = [part.strip() for part in raw_xff.split(",") if part.strip()]
+    for hop in reversed(hops):
+        try:
+            addr = ipaddress.ip_address(hop)
+        except ValueError:
+            continue
+        if not any(addr in net for net in trusted_networks):
+            return str(addr)
+    return None
+
+
 def _validate_quarantine_entity(entity: str) -> str:
     if not isinstance(entity, str):
         raise HTTPException(status_code=400, detail="Invalid quarantine entity identifier")
@@ -355,21 +436,51 @@ class PolicyEvaluationRequest(BaseModel):
     device_telemetry: Optional[DeviceTelemetry] = None
 
 
+class AllowlistRuleRequest(BaseModel):
+    id: Optional[str] = None
+    name: str
+    source_zone: str
+    dest_zone: str
+    protocol: str = "TCP"
+    ports: List[int] = [443]
+    requires_ztna_token: bool = True
+    min_trust: float = 80.0
+    allowed_roles: List[str] = ["ADMIN"]
+    enabled: bool = True
+    description: str = ""
+
+
 def _resolve_trusted_client_ip(request: Optional[HTTPConnection], claimed_ip: Optional[str]) -> str:
     """
-    Prefer the socket peer IP for non-local connections; fall back to validated claimed_ip
-    only when behind the local dashboard proxy or TestClient.
+    Resolve client IP safely:
+    - Loopback / TestClient preserves validated claimed_ip fallback for local proxying and tests.
+    - Socket peers explicitly listed in ZTNA_TRUSTED_PROXY_IPS inspect X-Forwarded-For right-to-left
+      (and fall back to validated claimed_ip only in dev/demo/test envs when XFF is absent).
+    - All other peers ignore spoofed X-Forwarded-For / X-Real-IP / claimed_ip completely.
     """
     peer_host = request.client.host if (request and request.client) else None
-    if peer_host and peer_host not in ("testclient", "127.0.0.1", "::1"):
+    if peer_host in ("testclient", "127.0.0.1", "::1") or peer_host is None:
+        if isinstance(claimed_ip, str) and claimed_ip.strip():
+            try:
+                return str(ipaddress.ip_address(claimed_ip.strip()))
+            except ValueError:
+                pass
+        return "0.0.0.0"
+
+    trusted_networks = _get_trusted_proxy_networks()
+    if _is_ip_in_networks(peer_host, trusted_networks):
+        forwarded_ip = _extract_forwarded_client_ip(request, trusted_networks)
+        if forwarded_ip:
+            return forwarded_ip
+        active_env = os.getenv("ZTNA_ENV", config.ZTNA_ENV).strip().lower()
+        if active_env in {"development", "dev", "demo", "test", "testing"} and isinstance(claimed_ip, str) and claimed_ip.strip():
+            try:
+                return str(ipaddress.ip_address(claimed_ip.strip()))
+            except ValueError:
+                pass
         return peer_host
 
-    if isinstance(claimed_ip, str) and claimed_ip.strip():
-        try:
-            return str(ipaddress.ip_address(claimed_ip.strip()))
-        except ValueError:
-            pass
-    return "0.0.0.0"
+    return peer_host
 
 
 def _derive_source_zone_from_ip(ip_str: str) -> str:
@@ -1239,17 +1350,17 @@ async def _evaluate_abac_and_trust(
     else:
         update_session_trust(session_id, effective_trust)
 
-    target_zone = pdp_decision.get("target_zone", "ADMIN_CORE")
-    flow = MicroSegmentationGateway.inspect_flow(
+    enforcement = MicroSegmentationGateway.enforce_pdp_decision(
+        pdp_decision=pdp_decision,
         source_zone=trusted_zone,
-        dest_zone=target_zone,
         source_ip=resolved_ip,
-        dest_ip="10.0.4.15",
-        port=443,
-        has_ztna_token=(pdp_decision["decision"] == "ALLOW"),
+        username=username,
+        role=role,
         trust_score=effective_trust,
-        user_role=role
+        port=443,
+        session_id=session_id,
     )
+    flow = enforcement["flow"]
 
     if audit_allow or pdp_decision["decision"] != "ALLOW":
         evt = log_audit_event(
@@ -1267,6 +1378,7 @@ async def _evaluate_abac_and_trust(
         )
         await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": flow})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     await ws_manager.broadcast({"type": "SESSIONS_UPDATED", "payload": get_sanitized_telemetry_sessions()})
 
     return {
@@ -1275,6 +1387,7 @@ async def _evaluate_abac_and_trust(
         "trust": trust_eval,
         "posture": posture_result,
         "microsegmentation_flow": flow,
+        "network_enforcement": enforcement,
         "policy_id": pdp_decision["policy_id"],
     }
 
@@ -1298,8 +1411,14 @@ async def _evaluate_ztna_access(
 
     # Derive IP and source zone from trusted server-side state / peer socket, never from client zone claims
     session_ip = session.get("source_ip") or "0.0.0.0"
-    peer_ip = _resolve_trusted_client_ip(request, session_ip)
-    resolved_ip = peer_ip if (request and request.client and request.client.host not in ("testclient", "127.0.0.1", "::1")) else session_ip
+    peer_host = request.client.host if (request and request.client) else None
+    if peer_host in ("testclient", "127.0.0.1", "::1"):
+        resolved_ip = session_ip
+    elif _is_ip_in_networks(peer_host, _get_trusted_proxy_networks()):
+        forwarded_ip = _extract_forwarded_client_ip(request, _get_trusted_proxy_networks())
+        resolved_ip = forwarded_ip or session_ip
+    else:
+        resolved_ip = _resolve_trusted_client_ip(request, session_ip)
     trusted_zone = metadata.get("source_zone") or _derive_source_zone_from_ip(resolved_ip)
 
     posture_result, anomalies = _resolve_session_posture(session, device_id, device_telemetry)
@@ -1393,13 +1512,19 @@ async def get_flows(
     )
     return MicroSegmentationGateway.get_traffic_flows(limit)
 
+_VALID_SIM_ROLES = {"ADMIN", "FINANCE", "HR", "EMPLOYEE", "GUEST"}
+_VALID_ALLOWLIST_ROLES = _VALID_SIM_ROLES | {"*"}
+
+
 @app.post("/api/network/simulate-flow")
 async def simulate_flow(
     request: Request,
     source_zone: str = Query("USER_CORPORATE"),
     dest_zone: str = Query("FINANCE_ZONE"),
+    port: int = Query(443, ge=1, le=65535),
     has_token: bool = Query(False),
     trust_score: float = Query(0.0, ge=0.0, le=100.0),
+    user_role: Optional[str] = Query(None),
     context: Dict[str, Any] = Depends(get_admin_ztna_context),
     x_source_zone: Optional[str] = Header(None),
 ):
@@ -1422,14 +1547,28 @@ async def simulate_flow(
     if norm_source_zone not in NETWORK_ZONES or norm_dest_zone not in NETWORK_ZONES:
         raise HTTPException(status_code=400, detail="Invalid source or destination network zone")
 
+    norm_role: Optional[str] = None
+    if user_role is not None and str(user_role).strip():
+        norm_role = str(user_role).strip().upper()
+        if norm_role not in _VALID_SIM_ROLES:
+            raise HTTPException(status_code=400, detail="Invalid user_role for flow simulation")
+
+    source_ip = ZONE_DEFAULT_IPS.get(norm_source_zone, "10.0.2.77")
+    if norm_source_zone == "USER_CORPORATE" and not has_token and port == 443:
+        source_ip = "10.0.2.77"
+    dest_ip = ZONE_DEFAULT_IPS.get(norm_dest_zone, "10.0.4.10")
+    if norm_dest_zone == "FINANCE_ZONE" and port == 443 and not has_token:
+        dest_ip = "10.0.4.10"
+
     flow = MicroSegmentationGateway.inspect_flow(
         source_zone=norm_source_zone,
         dest_zone=norm_dest_zone,
-        source_ip="10.0.2.77",
-        dest_ip="10.0.4.10",
-        port=443,
+        source_ip=source_ip,
+        dest_ip=dest_ip,
+        port=port,
         has_ztna_token=has_token,
         trust_score=trust_score,
+        user_role=norm_role,
     )
 
     session = context["session"]
@@ -1440,7 +1579,7 @@ async def simulate_flow(
         decision="ALLOW",
         trust_score=eval_res["trust"]["trust_score"],
         device_id=context["device_id"],
-        reason=f"SIMULATE_FLOW executed by {context['username']}: {norm_source_zone} -> {norm_dest_zone}",
+        reason=f"SIMULATE_FLOW executed by {context['username']}: {norm_source_zone} -> {norm_dest_zone}:{port}",
         source_ip=session.get("source_ip") or "127.0.0.1",
         action="POST",
         session_id=session["session_id"],
@@ -1448,7 +1587,278 @@ async def simulate_flow(
     )
     await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
     await ws_manager.broadcast({"type": "TRAFFIC_FLOW", "payload": flow})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
     return flow
+
+
+@app.get("/api/network/nftables")
+async def get_nftables_status(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/zones",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return nft_enforcer.get_status(allowlist_manager.list_rules())
+
+
+@app.get("/api/network/matrix")
+async def get_zone_matrix(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/zones",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return allowlist_manager.get_zone_matrix()
+
+
+@app.get("/api/network/allowlist")
+async def list_allowlist_rules(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/zones",
+        action="GET",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    return allowlist_manager.list_rules()
+
+
+@app.post("/api/network/allowlist")
+async def create_allowlist_rule(
+    rule_req: AllowlistRuleRequest,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/policies",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    valid_zones = set(NETWORK_ZONES.keys()) | {"*"}
+    src_zone = rule_req.source_zone.strip()
+    dst_zone = rule_req.dest_zone.strip()
+    if src_zone not in valid_zones or dst_zone not in NETWORK_ZONES:
+        raise HTTPException(status_code=400, detail="Invalid source_zone or dest_zone for allowlist rule")
+
+    proto = rule_req.protocol.strip().upper()
+    if proto not in {"TCP", "UDP"}:
+        raise HTTPException(status_code=400, detail="Allowlist protocol must be TCP or UDP")
+
+    clean_ports = [int(p) for p in rule_req.ports if isinstance(p, int) and 1 <= p <= 65535]
+    if not clean_ports:
+        raise HTTPException(status_code=400, detail="At least one valid TCP/UDP port (1-65535) is required")
+
+    if not (0.0 <= float(rule_req.min_trust) <= 100.0):
+        raise HTTPException(status_code=400, detail="min_trust must be between 0 and 100")
+
+    clean_roles = [str(r).strip().upper() for r in rule_req.allowed_roles if str(r).strip()]
+    if not clean_roles or any(r not in _VALID_ALLOWLIST_ROLES for r in clean_roles):
+        raise HTTPException(status_code=400, detail="Invalid allowed_roles entry")
+
+    rule_payload = rule_req.model_dump()
+    rule_payload.update({
+        "source_zone": src_zone,
+        "dest_zone": dst_zone,
+        "protocol": proto,
+        "ports": clean_ports,
+        "allowed_roles": clean_roles,
+    })
+    created = allowlist_manager.add_or_update_rule(rule_payload)
+    rules = allowlist_manager.list_rules()
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource="/api/network/allowlist",
+        decision="ALLOW",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"ALLOWLIST_RULE_CREATED '{created['id']}' ({src_zone} -> {dst_zone})",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="POST",
+        session_id=session["session_id"],
+        policy_id="POL-ADM-001",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": rules})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(rules)})
+    return {"status": "success", "rule": created}
+
+
+@app.post("/api/network/allowlist/{rule_id}/toggle")
+async def toggle_allowlist_rule(
+    rule_id: str,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/policies/*",
+        action="PUT",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    updated = allowlist_manager.toggle_rule(rule_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Allowlist rule '{rule_id}' not found")
+    rules = allowlist_manager.list_rules()
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource=f"/api/network/allowlist/{rule_id}/toggle",
+        decision="ALLOW",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"ALLOWLIST_RULE_TOGGLED '{rule_id}' -> enabled={updated.get('enabled')}",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="PUT",
+        session_id=session["session_id"],
+        policy_id="POL-ADM-002",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": rules})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(rules)})
+    return {"status": "success", "rule": updated}
+
+
+@app.delete("/api/network/allowlist/{rule_id}")
+async def delete_allowlist_rule(
+    rule_id: str,
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/policies/*",
+        action="DELETE",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    deleted = allowlist_manager.delete_rule(rule_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Allowlist rule '{rule_id}' not found")
+    rules = allowlist_manager.list_rules()
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource=f"/api/network/allowlist/{rule_id}",
+        decision="ALLOW",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"ALLOWLIST_RULE_DELETED '{rule_id}'",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="DELETE",
+        session_id=session["session_id"],
+        policy_id="POL-ADM-002",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "ALLOWLIST_UPDATED", "payload": rules})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(rules)})
+    return {"status": "success", "deleted": rule_id}
+
+
+@app.post("/api/network/quarantine")
+async def quarantine_network_ip(
+    request: Request,
+    ip: str = Query(..., min_length=1, max_length=64),
+    reason: str = Query("SecOps Manual nftables Drop", max_length=160),
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/siem/clear-quarantine",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    try:
+        validated_ip = str(ipaddress.ip_address(ip.strip()))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Valid IPv4 or IPv6 address is required for quarantine")
+
+    clean_reason = _sanitize_text(reason).strip() or "SecOps Manual nftables Drop"
+    siem_detector.quarantine_ip(validated_ip, reason=clean_reason, severity="HIGH")
+    nft_entry = nft_enforcer.quarantine_ip(validated_ip, reason=clean_reason)
+
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource="/api/network/quarantine",
+        decision="QUARANTINE",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"NETWORK_IP_QUARANTINED '{validated_ip}': {clean_reason}",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="POST",
+        session_id=session["session_id"],
+        policy_id="POL-SIEM-003",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    return {"status": "success", "quarantined": nft_entry}
+
+
+@app.post("/api/network/test-lateral-movement")
+async def run_lateral_movement_tests(
+    request: Request,
+    context: Dict[str, Any] = Depends(get_admin_ztna_context),
+    x_source_zone: Optional[str] = Header(None),
+):
+    if not _is_simulator_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Security simulator is disabled in the current environment",
+        )
+    eval_res = await _enforce_protected_access(
+        context=context,
+        resource_path="/api/network/simulate-flow",
+        action="POST",
+        request=request,
+        claimed_source_zone=x_source_zone,
+    )
+    suite_report = MicroSegmentationGateway.run_lateral_movement_suite()
+    session = context["session"]
+    evt = log_audit_event(
+        username=context["username"],
+        role=context["role"],
+        resource="/api/network/test-lateral-movement",
+        decision="ALLOW",
+        trust_score=eval_res["trust"]["trust_score"],
+        device_id=context["device_id"],
+        reason=f"LATERAL_MOVEMENT_SUITE passed {suite_report['passed']}/{suite_report['total_tests']}",
+        source_ip=session.get("source_ip") or "127.0.0.1",
+        action="POST",
+        session_id=session["session_id"],
+        policy_id="POL-SIM-002",
+    )
+    await ws_manager.broadcast({"type": "AUDIT_EVENT", "payload": evt})
+    await ws_manager.broadcast({"type": "NFTABLES_UPDATED", "payload": nft_enforcer.get_status(allowlist_manager.list_rules())})
+    return suite_report
 
 # ----------------- Policy Management ----------------- #
 @app.get("/api/policies")
@@ -2267,8 +2677,3 @@ async def get_stats(
         claimed_source_zone=x_source_zone,
     )
     return get_telemetry_metrics()
-
-@app.on_event("startup")
-def on_startup():
-    # No pre-seeded data — all telemetry is generated live by real user logins and scenario runs.
-    pass

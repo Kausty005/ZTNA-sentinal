@@ -393,6 +393,7 @@ const ZtnaProvider = ({ children, socActive = true }) => {
   const [trafficFlows, setTrafficFlows] = useState([]);
   const [networkTopology, setNetworkTopology] = useState(INITIAL_NETWORK_TOPOLOGY);
   const [policies, setPolicies] = useState([]);
+  const [allowlistRules, setAllowlistRules] = useState([]);
   const [quarantined, setQuarantined] = useState({ ips: [], devices: [] });
   const [nftablesStatus, setNftablesStatus] = useState(null);
   const [zoneMatrix, setZoneMatrix] = useState(null);
@@ -487,6 +488,7 @@ const ZtnaProvider = ({ children, socActive = true }) => {
     setNftablesStatus(null);
     setZoneMatrix(null);
     setPolicies([]);
+    setAllowlistRules([]);
     setQuarantined({ ips: [], devices: [] });
     setLastScenarioResult(null);
     setQuarantineActionState({ status: 'idle', message: '', entity: '', cleared: null });
@@ -807,6 +809,12 @@ const ZtnaProvider = ({ children, socActive = true }) => {
         validate: Array.isArray,
         apply: setPolicies
       },
+      {
+        key: 'allowlist',
+        url: '/api/network/allowlist',
+        validate: Array.isArray,
+        apply: setAllowlistRules
+      },
     ];
 
     try {
@@ -989,6 +997,9 @@ const ZtnaProvider = ({ children, socActive = true }) => {
               setTrafficFlows(prev => [msg.payload, ...prev.slice(0, 99)]);
             } else if (msg.type === "NFTABLES_UPDATED" && isPlainObject(msg.payload)) {
               setNftablesStatus(msg.payload);
+            } else if (msg.type === "ALLOWLIST_UPDATED" && Array.isArray(msg.payload)) {
+              setAllowlistRules(msg.payload);
+              authFetch('/api/network/matrix').then(r => r.ok ? r.json() : null).then(m => { if (m) setZoneMatrix(m); }).catch(() => {});
             } else if (msg.type === "THREAT_ALERT" && isPlainObject(msg.payload)) {
               setThreatAlerts(prev => [msg.payload, ...prev]);
               setStats(prev => ({ ...prev, active_alerts_count: prev.active_alerts_count + 1 }));
@@ -1203,6 +1214,7 @@ const ZtnaProvider = ({ children, socActive = true }) => {
         trafficFlows,
         networkTopology,
         policies,
+        allowlistRules,
         quarantined,
         nftablesStatus,
         zoneMatrix,
@@ -1866,7 +1878,7 @@ function SocOverview({ setActiveTab }) {
                   </tr>
                 ) : endpointErrors?.audit_logs && auditLogs.length === 0 ? (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '28px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                    <td colSpan="6" style={{ textAlign: 'center', padding: '28px', color: 'var(--text-orange-strong)', fontSize: '0.78rem' }}>
                       {endpointErrors.audit_logs}
                     </td>
                   </tr>
@@ -1981,7 +1993,7 @@ function SocOverview({ setActiveTab }) {
                   Loading authenticated SIEM alerts...
                 </div>
               ) : endpointErrors?.siem_alerts && threatAlerts.length === 0 ? (
-                <div style={{ padding: '14px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.76rem' }}>
+                <div style={{ padding: '14px 12px', borderRadius: '6px', background: 'var(--orange-chip-bg)', border: '1px solid var(--orange-chip-border)', color: 'var(--text-orange-strong)', fontSize: '0.76rem' }}>
                   {endpointErrors.siem_alerts}
                 </div>
               ) : threatAlerts.length === 0 ? (
@@ -2036,8 +2048,8 @@ function SocOverview({ setActiveTab }) {
           <div className="glass-card">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <ShieldAlert size={15} color="#f59e0b" />
-                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>Quarantined Entities</h4>
+                <ShieldAlert size={15} color="var(--orange-primary)" />
+                <h4 style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-strong)' }}>Quarantined Entities</h4>
               </div>
               <span className="badge badge-quarantine" style={{ fontSize: '0.64rem' }}>
                 {totalQuarantined} Isolated
@@ -2056,20 +2068,20 @@ function SocOverview({ setActiveTab }) {
                 alignItems: 'flex-start',
                 gap: '8px',
                 background: quarantineActionState.status === 'success'
-                  ? 'rgba(16, 185, 129, 0.1)'
+                  ? 'var(--safe-chip-bg)'
                   : quarantineActionState.status === 'error'
-                  ? 'rgba(244, 63, 94, 0.1)'
-                  : 'rgba(56, 189, 248, 0.08)',
+                  ? 'var(--danger-chip-bg)'
+                  : 'var(--orange-chip-bg)',
                 border: quarantineActionState.status === 'success'
-                  ? '1px solid rgba(16, 185, 129, 0.35)'
+                  ? '1px solid var(--safe-chip-border)'
                   : quarantineActionState.status === 'error'
-                  ? '1px solid rgba(244, 63, 94, 0.35)'
-                  : '1px solid rgba(56, 189, 248, 0.3)',
+                  ? '1px solid var(--danger-chip-border)'
+                  : '1px solid var(--orange-chip-border)',
                 color: quarantineActionState.status === 'success'
-                  ? '#6ee7b7'
+                  ? 'var(--text-safe)'
                   : quarantineActionState.status === 'error'
-                  ? '#fda4af'
-                  : '#7dd3fc'
+                  ? 'var(--text-danger)'
+                  : 'var(--text-orange-strong)'
               }}>
                 <span>{quarantineActionState.message}</span>
                 {quarantineActionState.status !== 'loading' && (
@@ -2089,7 +2101,7 @@ function SocOverview({ setActiveTab }) {
                 Loading quarantined IPs and devices...
               </div>
             ) : endpointErrors?.quarantined && totalQuarantined === 0 ? (
-              <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.75rem' }}>
+              <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'var(--orange-chip-bg)', border: '1px solid var(--orange-chip-border)', color: 'var(--text-orange-strong)', fontSize: '0.75rem' }}>
                 {endpointErrors.quarantined}
               </div>
             ) : totalQuarantined === 0 ? (
@@ -2112,7 +2124,7 @@ function SocOverview({ setActiveTab }) {
                           <button
                             onClick={() => clearQuarantine(ip)}
                             disabled={clearingQuarantine}
-                            style={{ background: 'transparent', border: 'none', color: '#7dd3fc', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0 }}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--text-orange-strong)', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0, textDecoration: 'underline' }}
                             title={`Lift quarantine for ${ip} (POL-SIEM-003)`}
                           >
                             Lift
@@ -2136,7 +2148,7 @@ function SocOverview({ setActiveTab }) {
                           <button
                             onClick={() => clearQuarantine(dev)}
                             disabled={clearingQuarantine}
-                            style={{ background: 'transparent', border: 'none', color: '#7dd3fc', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0 }}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--text-orange-strong)', cursor: clearingQuarantine ? 'not-allowed' : 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0, textDecoration: 'underline' }}
                             title={`Lift quarantine for ${dev} (POL-SIEM-003)`}
                           >
                             Lift
@@ -2162,6 +2174,7 @@ function TopologyMap() {
     trafficFlows,
     networkTopology,
     nftablesStatus,
+    allowlistRules,
     zoneMatrix,
     telemetryLoading,
     endpointErrors,
@@ -2172,11 +2185,31 @@ function TopologyMap() {
   const isLight = theme === 'light';
   const [sourceZone, setSourceZone] = useState('USER_CORPORATE');
   const [destZone, setDestZone] = useState('FINANCE_ZONE');
+  const [targetPort, setTargetPort] = useState(443);
+  const [userRole, setUserRole] = useState('FINANCE');
   const [attachToken, setAttachToken] = useState(false);
   const [trustScoreInput, setTrustScoreInput] = useState('88');
   const [simulating, setSimulating] = useState(false);
   const [flowFilter, setFlowFilter] = useState('ALL');
-  const [subTab, setSubTab] = useState('inspector'); // 'inspector', 'matrix', 'nftables'
+  const [subTab, setSubTab] = useState('inspector'); // 'inspector', 'matrix', 'nftables', 'tests'
+  const [testSuiteReport, setTestSuiteReport] = useState(null);
+  const [runningTests, setRunningTests] = useState(false);
+  const [testSuiteError, setTestSuiteError] = useState('');
+  const [quarantineIpInput, setQuarantineIpInput] = useState('');
+  const [quarantineIpNotice, setQuarantineIpNotice] = useState('');
+  const [showAllowlistModal, setShowAllowlistModal] = useState(false);
+  const [allowlistNotice, setAllowlistNotice] = useState({ status: 'idle', message: '' });
+  const [newRule, setNewRule] = useState({
+    name: 'Dev Workstation to HR API',
+    source_zone: 'USER_CORPORATE',
+    dest_zone: 'HR_ZONE',
+    protocol: 'TCP',
+    ports: '443, 8090',
+    min_trust: 65,
+    allowed_roles: ['EMPLOYEE', 'HR', 'ADMIN'],
+    requires_ztna_token: true,
+    description: 'Custom brokered inter-zone allowlist policy'
+  });
   const [packetAnim, setPacketAnim] = useState(null);
   const animRafRef = useRef(null);
   const lastFlowIdRef = useRef(null);
@@ -2330,8 +2363,10 @@ function TopologyMap() {
       const qs = new URLSearchParams({
         source_zone: normSource,
         dest_zone: normDest,
+        port: String(Number(targetPort) || 443),
         has_token: String(Boolean(attachToken)),
         trust_score: String(effectiveTrust),
+        user_role: String(userRole || 'FINANCE'),
       });
       const res = await authFetch(`/api/network/simulate-flow?${qs.toString()}`, { method: 'POST' });
       const data = await res.json().catch(() => null);
@@ -2348,7 +2383,7 @@ function TopologyMap() {
           data.source_zone,
           data.dest_zone,
           Boolean(data.allowed),
-          `${data.protocol || 'TCP'}:${data.port || 443}`
+          `${data.protocol || 'TCP'}:${data.port || targetPort || 443}`
         );
         if (data.id) {
           lastFlowIdRef.current = data.id;
@@ -2361,6 +2396,116 @@ function TopologyMap() {
     } finally {
       simulatingRef.current = false;
       setSimulating(false);
+    }
+  };
+
+  const handleRunLateralSuite = async () => {
+    setTestSuiteError('');
+    setRunningTests(true);
+    try {
+      const res = await authFetch('/api/network/test-lateral-movement', { method: 'POST' });
+      if (res.status === 401) return;
+      const report = await res.json().catch(() => null);
+      if (!res.ok) {
+        setTestSuiteError(formatApiErrorDetail(report, `Security test suite failed (${res.status})`));
+        return;
+      }
+      setTestSuiteReport(report);
+      triggerPacketAnimation('USER_CORPORATE', 'FINANCE_ZONE', true, '8-TEST SUITE');
+      await refreshData();
+    } catch (e) {
+      console.error(e);
+      setTestSuiteError(e?.message || 'Network error running lateral movement test suite.');
+    } finally {
+      setRunningTests(false);
+    }
+  };
+
+  const handleToggleRule = async (ruleId) => {
+    setAllowlistNotice({ status: 'idle', message: '' });
+    try {
+      const res = await authFetch(`/api/network/allowlist/${encodeURIComponent(ruleId)}/toggle`, { method: 'POST' });
+      if (res.status === 401) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAllowlistNotice({ status: 'error', message: formatApiErrorDetail(data, `Failed to toggle rule ${ruleId} (${res.status})`) });
+        return;
+      }
+      setAllowlistNotice({ status: 'success', message: `Updated allowlist rule ${ruleId}.` });
+      await refreshData();
+    } catch (e) {
+      setAllowlistNotice({ status: 'error', message: e?.message || 'Network error updating allowlist rule.' });
+    }
+  };
+
+  const handleDeleteRule = async (ruleId) => {
+    setAllowlistNotice({ status: 'idle', message: '' });
+    try {
+      const res = await authFetch(`/api/network/allowlist/${encodeURIComponent(ruleId)}`, { method: 'DELETE' });
+      if (res.status === 401) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAllowlistNotice({ status: 'error', message: formatApiErrorDetail(data, `Failed to delete rule ${ruleId} (${res.status})`) });
+        return;
+      }
+      setAllowlistNotice({ status: 'success', message: `Deleted allowlist rule ${ruleId}.` });
+      await refreshData();
+    } catch (e) {
+      setAllowlistNotice({ status: 'error', message: e?.message || 'Network error deleting allowlist rule.' });
+    }
+  };
+
+  const handleAddAllowlistRule = async (e) => {
+    e.preventDefault();
+    setAllowlistNotice({ status: 'idle', message: '' });
+    try {
+      const parsedPorts = String(newRule.ports)
+        .split(',')
+        .map(s => parseInt(s.trim(), 10))
+        .filter(n => !isNaN(n) && n > 0 && n <= 65535);
+      const res = await authFetch('/api/network/allowlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...newRule,
+          ports: parsedPorts.length ? parsedPorts : [443]
+        })
+      });
+      if (res.status === 401) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAllowlistNotice({ status: 'error', message: formatApiErrorDetail(data, `Failed to add allowlist rule (${res.status})`) });
+        return;
+      }
+      setShowAllowlistModal(false);
+      setAllowlistNotice({ status: 'success', message: `Created allowlist rule ${data?.rule?.id || ''}.` });
+      await refreshData();
+    } catch (err) {
+      setAllowlistNotice({ status: 'error', message: err?.message || 'Network error creating allowlist rule.' });
+    }
+  };
+
+  const handleQuarantineIp = async () => {
+    const cleaned = quarantineIpInput.trim();
+    setQuarantineIpNotice('');
+    if (!cleaned || (!isValidIpv4(cleaned) && !isValidIpv6Basic(cleaned))) {
+      setQuarantineIpNotice('Enter a valid IPv4 or IPv6 address to block.');
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/network/quarantine?ip=${encodeURIComponent(cleaned)}&reason=SecOps+Manual+nftables+Drop`, {
+        method: 'POST'
+      });
+      if (res.status === 401) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setQuarantineIpNotice(formatApiErrorDetail(data, `Failed to quarantine ${cleaned} (${res.status})`));
+        return;
+      }
+      setQuarantineIpInput('');
+      await refreshData();
+    } catch (e) {
+      setQuarantineIpNotice(e?.message || 'Network error adding IP to quarantine.');
     }
   };
 
@@ -2467,7 +2612,7 @@ function TopologyMap() {
             Loading authenticated micro-segmentation zone topology...
           </div>
         ) : endpointErrors?.network_zones && zones.length === 0 ? (
-          <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fcd34d', fontSize: '0.78rem' }}>
+          <div style={{ padding: '14px', borderRadius: '8px', background: 'var(--orange-chip-bg)', border: '1px solid var(--orange-chip-border)', color: 'var(--text-orange-strong)', fontSize: '0.78rem' }}>
             {endpointErrors.network_zones}
           </div>
         ) : zones.length === 0 ? (
@@ -2703,8 +2848,9 @@ function TopologyMap() {
         <div className="filter-tabs" style={{ padding: '4px', gap: '4px' }}>
           {[
             { id: 'inspector', label: '1. Test & Watch Traffic' },
-            { id: 'matrix', label: '2. Zone Rules (Who Can Talk)' },
-            { id: 'nftables', label: '3. Linux Firewall (nftables)' }
+            { id: 'matrix', label: '2. Zone Rules & Allowlist' },
+            { id: 'nftables', label: '3. Linux Firewall (nftables)' },
+            { id: 'tests', label: '4. Auto-Run Security Tests' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -2716,6 +2862,15 @@ function TopologyMap() {
             </button>
           ))}
         </div>
+
+        <button
+          className="btn-primary"
+          onClick={() => { setSubTab('tests'); handleRunLateralSuite(); }}
+          disabled={runningTests}
+        >
+          <Zap size={14} />
+          <span>{runningTests ? 'Testing All 8 Attacks...' : 'Run All Security Tests (1-Click)'}</span>
+        </button>
       </div>
 
       {/* SUB-TAB 1: Packet Injector & Live Flow Table */}
@@ -2729,7 +2884,7 @@ function TopologyMap() {
               Send a sample packet to verify if the firewall allows or blocks it.
             </p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
               <div>
                 <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>From Zone</label>
                 <select
@@ -2748,6 +2903,39 @@ function TopologyMap() {
                   style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
                 >
                   {selectableZones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+              <div>
+                <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Target Port</label>
+                <select
+                  value={targetPort}
+                  onChange={e => setTargetPort(parseInt(e.target.value, 10))}
+                  style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
+                >
+                  <option value={443}>443 (Secure Web)</option>
+                  <option value={8090}>8090 (ZTNA API)</option>
+                  <option value={5432}>5432 (Database Port)</option>
+                  <option value={22}>22 (SSH Remote)</option>
+                  <option value={445}>445 (File Share SMB)</option>
+                  <option value={3389}>3389 (Remote Desktop)</option>
+                  <option value={80}>80 (Public Web)</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>User Role</label>
+                <select
+                  value={userRole}
+                  onChange={e => setUserRole(e.target.value)}
+                  style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
+                >
+                  <option value="ADMIN">Admin</option>
+                  <option value="FINANCE">Finance Team</option>
+                  <option value="HR">HR Team</option>
+                  <option value="EMPLOYEE">Employee</option>
+                  <option value="GUEST">Guest</option>
                 </select>
               </div>
             </div>
@@ -2807,6 +2995,7 @@ function TopologyMap() {
                 onClick={() => {
                   setSourceZone('USER_CORPORATE');
                   setDestZone('FINANCE_ZONE');
+                  setTargetPort(5432);
                   setAttachToken(false);
                 }}
               >
@@ -2818,6 +3007,8 @@ function TopologyMap() {
                 onClick={() => {
                   setSourceZone('USER_CORPORATE');
                   setDestZone('FINANCE_ZONE');
+                  setTargetPort(443);
+                  setUserRole('FINANCE');
                   setTrustScoreInput('92');
                   setAttachToken(true);
                 }}
@@ -2897,7 +3088,7 @@ function TopologyMap() {
                     </tr>
                   ) : endpointErrors?.network_flows && trafficFlows.length === 0 ? (
                     <tr>
-                      <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-orange-strong)', fontSize: '0.78rem' }}>
                         {endpointErrors.network_flows}
                       </td>
                     </tr>
@@ -2957,7 +3148,7 @@ function TopologyMap() {
               <div>
                 <h4 style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-strong)' }}>5×5 Zone Connection Matrix (Who Can Talk to Whom)</h4>
                 <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
-                  Click any box to test that exact connection path • {networkTopology?.allowlist_rules_count ?? 0} backend allowlist rules active.
+                  Click any box to test that exact connection path • {allowlistRules.length || networkTopology?.allowlist_rules_count || 0} backend allowlist rules active.
                 </p>
               </div>
               <span className="badge badge-deny"><Lock size={11} /> Blocked Everywhere Else By Default</span>
@@ -3022,6 +3213,96 @@ function TopologyMap() {
               </div>
             )}
           </div>
+
+          <div className="glass-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h4 style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-strong)' }}>Allowed Traffic Rules (Inter-Zone Allowlist)</h4>
+                <span style={{ fontSize: '0.73rem', color: 'var(--text-dim)' }}>Only explicit brokered paths here are permitted between zones</span>
+              </div>
+              <button className="btn-primary" onClick={() => setShowAllowlistModal(true)}>
+                <Plus size={14} /> <span>Add Allowed Path</span>
+              </button>
+            </div>
+
+            {allowlistNotice.status !== 'idle' && (
+              <div style={{
+                marginBottom: '12px',
+                padding: '9px 12px',
+                borderRadius: '8px',
+                fontSize: '0.76rem',
+                background: allowlistNotice.status === 'success' ? 'var(--safe-chip-bg)' : 'var(--danger-chip-bg)',
+                border: `1px solid ${allowlistNotice.status === 'success' ? 'var(--safe-chip-border)' : 'var(--danger-chip-border)'}`,
+                color: allowlistNotice.status === 'success' ? 'var(--text-safe)' : 'var(--text-danger)'
+              }}>
+                {allowlistNotice.message}
+              </div>
+            )}
+
+            <div style={{ overflowX: 'auto' }}>
+              <table className="ztna-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Rule Name</th>
+                    <th>From → To</th>
+                    <th>Allowed Ports</th>
+                    <th>Trust &amp; Token</th>
+                    <th>Roles</th>
+                    <th>Controls</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allowlistRules.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-dim)' }}>
+                        No allowlist rules loaded yet.
+                      </td>
+                    </tr>
+                  ) : allowlistRules.map(rule => (
+                    <tr key={rule.id} style={{ opacity: rule.enabled ? 1 : 0.52 }}>
+                      <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange)' }}>{rule.id}</td>
+                      <td style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{rule.name}</td>
+                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>
+                        {rule.source_zone} → <span style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>{rule.dest_zone}</span>
+                      </td>
+                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>
+                        {rule.protocol}:{(rule.ports || []).join(',')}
+                      </td>
+                      <td style={{ fontSize: '0.74rem' }}>
+                        <span style={{ color: 'var(--text-safe)', fontWeight: 700 }}>≥ {rule.min_trust}</span> • {rule.requires_ztna_token ? 'Token Req' : 'Public'}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {(rule.allowed_roles || []).map(r => (
+                            <span key={r} style={{ fontSize: '0.66rem', padding: '1px 6px', background: 'var(--orange-chip-bg)', borderRadius: '4px', color: 'var(--text-orange-strong)', fontWeight: 600 }}>{r}</span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: '0.7rem' }}
+                            onClick={() => handleToggleRule(rule.id)}
+                          >
+                            {rule.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            className="btn-danger"
+                            style={{ padding: '4px 8px', fontSize: '0.7rem' }}
+                            onClick={() => handleDeleteRule(rule.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -3073,6 +3354,21 @@ function TopologyMap() {
                 </h4>
                 <span className="badge badge-deny">{(nftablesStatus?.quarantined_ips || []).length} Blocked</span>
               </div>
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                <input
+                  type="text"
+                  placeholder="Block IP address e.g. 10.0.2.199"
+                  value={quarantineIpInput}
+                  onChange={e => setQuarantineIpInput(e.target.value)}
+                  style={{ flex: 1, background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px 10px', borderRadius: '8px', fontSize: '0.78rem', fontFamily: 'var(--font-mono)' }}
+                />
+                <button className="btn-danger" onClick={handleQuarantineIp}>Block IP</button>
+              </div>
+              {quarantineIpNotice && (
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-danger)', marginBottom: '8px' }}>
+                  {quarantineIpNotice}
+                </div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
                 {(nftablesStatus?.quarantined_ips || []).length === 0 ? (
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', textAlign: 'center', padding: '12px' }}>No IPs currently blocked.</div>
@@ -3115,6 +3411,160 @@ function TopologyMap() {
             }}>
               {nftablesStatus?.ruleset_preview || '# Loading nftables ruleset...'}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: Automated 8-Vector Lateral Movement Test Suite */}
+      {subTab === 'tests' && (
+        <div className="glass-card tab-animate">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h4 style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--text-strong)' }}>
+                Automated Firewall &amp; Attack Defense Test Suite
+              </h4>
+              <p style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
+                Automatically tests 8 common cyberattacks (database break-in, SSH/SMB scanning, stolen tokens, wrong role) to prove zones stay locked.
+              </p>
+            </div>
+            {testSuiteReport && (
+              <span className={`badge ${testSuiteReport.all_passed ? 'badge-allow' : 'badge-deny'}`} style={{ fontSize: '0.8rem', padding: '6px 12px' }}>
+                <CheckCircle2 size={14} /> {testSuiteReport.passed} / {testSuiteReport.total_tests} PASSED
+              </span>
+            )}
+          </div>
+
+          {testSuiteError && (
+            <div style={{ marginBottom: '14px', padding: '10px 12px', borderRadius: '8px', background: 'var(--danger-chip-bg)', border: '1px solid var(--danger-chip-border)', color: 'var(--text-danger)', fontSize: '0.78rem' }}>
+              {testSuiteError}
+            </div>
+          )}
+
+          {!testSuiteReport ? (
+            <div style={{ textAlign: 'center', padding: '44px 20px', color: 'var(--text-dim)' }}>
+              <ShieldCheck size={42} color="var(--orange-primary)" style={{ marginBottom: '12px', opacity: 0.9 }} />
+              <p style={{ marginBottom: '14px', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                Click the button below to automatically verify all 8 lateral movement prevention checks.
+              </p>
+              <button className="btn-primary" onClick={handleRunLateralSuite} disabled={runningTests}>
+                <Play size={14} /> <span>{runningTests ? 'Running Tests...' : 'Run All 8 Security Tests'}</span>
+              </button>
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="ztna-table">
+                <thead>
+                  <tr>
+                    <th>Test #</th>
+                    <th>Scenario Tested</th>
+                    <th>Expected</th>
+                    <th>Firewall Result</th>
+                    <th>Rule / Log Tag</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {testSuiteReport.results.map(r => (
+                    <tr key={r.test_id} className="row-animate-in">
+                      <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange-accent)' }}>{r.test_id}</td>
+                      <td style={{ color: 'var(--text-strong)', fontWeight: 500 }}>{r.name}</td>
+                      <td>
+                        <span className={`badge ${r.expected_allowed ? 'badge-allow' : 'badge-deny'}`}>
+                          {r.expected_allowed ? 'ALLOW' : 'BLOCK'}
+                        </span>
+                      </td>
+                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>{r.action}</td>
+                      <td className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{r.rule_id} • {r.nft_prefix}</td>
+                      <td>
+                        <span className={`badge ${r.passed ? 'badge-allow' : 'badge-deny'}`}>
+                          {r.passed ? 'PASS' : 'FAIL'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Add Allowlist Rule Modal */}
+      {showAllowlistModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'var(--bg-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+          <div className="glass-card tab-animate" style={{ width: '480px', maxWidth: '94vw', background: 'var(--bg-modal)', border: '1px solid var(--border-active)' }}>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '14px' }}>
+              Add Allowed Connection Between Zones
+            </h3>
+            <form onSubmit={handleAddAllowlistRule} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Rule Name</label>
+                <input
+                  type="text"
+                  value={newRule.name}
+                  onChange={e => setNewRule({ ...newRule, name: e.target.value })}
+                  style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
+                  required
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>From Zone</label>
+                  <select
+                    value={newRule.source_zone}
+                    onChange={e => setNewRule({ ...newRule, source_zone: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
+                  >
+                    {selectableZones.map(z => <option key={z.id} value={z.id}>{z.id}</option>)}
+                    <option value="*">* (Any)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>To Zone</label>
+                  <select
+                    value={newRule.dest_zone}
+                    onChange={e => setNewRule({ ...newRule, dest_zone: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
+                  >
+                    {selectableZones.map(z => <option key={z.id} value={z.id}>{z.id}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Ports (comma separated)</label>
+                  <input
+                    type="text"
+                    value={newRule.ports}
+                    onChange={e => setNewRule({ ...newRule, ports: e.target.value })}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Minimum Trust Score</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={newRule.min_trust}
+                    onChange={e => setNewRule({ ...newRule, min_trust: parseInt(e.target.value, 10) || 0 })}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
+                  />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                <input
+                  type="checkbox"
+                  checked={newRule.requires_ztna_token}
+                  onChange={e => setNewRule({ ...newRule, requires_ztna_token: e.target.checked })}
+                />
+                Require Verified User Token (Zero Trust)
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="btn-secondary" onClick={() => setShowAllowlistModal(false)}>Cancel</button>
+                <button type="submit" className="btn-primary">Save Rule</button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -3232,7 +3682,7 @@ function ContinuousAuthMonitor() {
                   </tr>
                 ) : endpointErrors?.sessions && activeSessions.length === 0 ? (
                   <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-orange-strong)', fontSize: '0.78rem' }}>
                       {endpointErrors.sessions}
                     </td>
                   </tr>
@@ -3383,11 +3833,11 @@ function ContinuousAuthMonitor() {
                       onChange={e => setMfaCode(e.target.value)}
                       style={{
                         flex: 1,
-                        background: '#090d16',
+                        background: 'var(--bg-surface-elevated)',
                         border: '1px solid var(--border-subtle)',
-                        borderRadius: '6px',
+                        borderRadius: '8px',
                         padding: '8px 10px',
-                        color: '#fff',
+                        color: 'var(--text-strong)',
                         fontSize: '0.82rem',
                         fontFamily: 'var(--font-mono)'
                       }}
@@ -3399,18 +3849,18 @@ function ContinuousAuthMonitor() {
                 ) : (
                   <div style={{
                     fontSize: '0.75rem',
-                    color: '#94a3b8',
+                    color: 'var(--text-muted)',
                     padding: '8px 10px',
-                    background: 'rgba(15, 23, 42, 0.7)',
-                    border: '1px solid rgba(148, 163, 184, 0.25)',
-                    borderRadius: '6px'
+                    background: 'var(--bg-inset)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '8px'
                   }}>
                     Read-only monitoring view: MFA verification can only be completed by the owner of this session.
                   </div>
                 )}
 
                 {mfaErrorMsg && (
-                  <div style={{ fontSize: '0.75rem', color: '#f87171', marginTop: '8px', fontWeight: 600 }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-danger-soft)', marginTop: '8px', fontWeight: 600 }}>
                     {mfaErrorMsg}
                   </div>
                 )}
@@ -3490,6 +3940,42 @@ function SimulatorConsole() {
       color: isLight ? '#d97706' : '#fb923c',
       description: 'User logs in from New York, then 2 minutes later another login comes from Tokyo, Japan.',
       expected: 'Result: BLOCKED / MFA REQUIRED. Trust drops by 50 points immediately.'
+    },
+    {
+      id: 'behavioral_anomaly',
+      title: '7. Unusual Time & Device Alert',
+      subtitle: '02:00 AM Unmanaged Device Access',
+      icon: AlertTriangle,
+      color: isLight ? '#ea580c' : '#fb923c',
+      description: 'Behavior analytics spots an unregistered laptop opening sensitive payroll data at 2:00 AM.',
+      expected: 'Result: BLOCKED + SIEM ALERT. Trust drops sharply and high-risk incident is opened.'
+    },
+    {
+      id: 'suspicious_access',
+      title: '8. Endpoint Enumeration Probe',
+      subtitle: 'Scanning HR, Finance & Admin Paths',
+      icon: ShieldAlert,
+      color: isLight ? '#c2410c' : '#f97316',
+      description: 'Compromised employee session probes restricted HR, Finance, and Core Admin endpoints rapidly.',
+      expected: 'Result: ALL PROBES DENIED. SIEM correlates repeated denials into an escalation alert.'
+    },
+    {
+      id: 'coordinated_attack',
+      title: '9. Multi-Stage APT Attack Chain',
+      subtitle: 'Geo-Hop → Rogue Device → Lateral Probe',
+      icon: AlertOctagon,
+      color: isLight ? '#b91c1c' : '#ef4444',
+      description: 'Simulates a multi-step adversary combining impossible travel, behavior anomaly, and Finance DB probing.',
+      expected: 'Result: DEVICE & IP QUARANTINED. Kill-chain incident escalated and blocked in nftables.'
+    },
+    {
+      id: 'password_spray',
+      title: '10. Password Spraying Flood',
+      subtitle: 'Targeted Common Password Sweep',
+      icon: Zap,
+      color: isLight ? '#dc2626' : '#f87171',
+      description: 'External attacker tests a single common password across multiple corporate employee accounts.',
+      expected: 'Result: IP QUARANTINED. Attacker IP blocked across firewall and SIEM incident created.'
     }
   ];
 
@@ -3773,12 +4259,12 @@ function PolicyRulesEditor() {
         </div>
 
         {(policyActionError || endpointErrors?.policies) && (
-          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.78rem' }}>
+          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: 'var(--danger-chip-bg)', border: '1px solid var(--danger-chip-border)', color: 'var(--text-danger)', fontSize: '0.78rem' }}>
             {policyActionError || endpointErrors.policies}
           </div>
         )}
         {policyActionSuccess && (
-          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#6ee7b7', fontSize: '0.78rem' }}>
+          <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: 'var(--safe-chip-bg)', border: '1px solid var(--safe-chip-border)', color: 'var(--text-safe)', fontSize: '0.78rem' }}>
             {policyActionSuccess}
           </div>
         )}
@@ -3882,10 +4368,10 @@ function PolicyRulesEditor() {
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary"
+                          className="btn-danger"
                           onClick={() => handleDeletePolicy(p)}
                           disabled={deletingPolicyId !== null}
-                          style={{ padding: '4px 8px', fontSize: '0.7rem', borderColor: 'rgba(244, 63, 94, 0.35)', color: '#fda4af' }}
+                          style={{ padding: '4px 8px', fontSize: '0.7rem' }}
                         >
                           {deletingPolicyId === p.id ? 'Deleting...' : 'Delete'}
                         </button>
@@ -3920,22 +4406,22 @@ function PolicyRulesEditor() {
             <form onSubmit={handleSubmitPolicy} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Policy ID (POL-...)</label>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Policy ID (POL-...)</label>
                   <input
                     type="text"
                     value={policyForm.id}
                     disabled={modalMode === 'edit'}
                     onChange={e => setPolicyForm({ ...policyForm, id: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: modalMode === 'edit' ? '#111827' : '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                    style={{ width: '100%', padding: '8px', background: modalMode === 'edit' ? 'var(--bg-inset-soft)' : 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
                     required
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Effect</label>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Effect</label>
                   <select
                     value={policyForm.effect}
                     onChange={e => setPolicyForm({ ...policyForm, effect: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
                   >
                     <option value="ALLOW">ALLOW</option>
                     <option value="DENY">DENY</option>
@@ -4028,12 +4514,12 @@ function PolicyRulesEditor() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Description</label>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Description</label>
                 <input
                   type="text"
                   value={policyForm.description}
                   onChange={e => setPolicyForm({ ...policyForm, description: e.target.value })}
-                  style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                  style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
                 />
               </div>
 
@@ -4057,7 +4543,7 @@ function PolicyRulesEditor() {
               </div>
 
               {policyError && (
-                <div style={{ padding: '8px 10px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.76rem' }}>
+                <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'var(--danger-chip-bg)', border: '1px solid var(--danger-chip-border)', color: 'var(--text-danger)', fontSize: '0.76rem' }}>
                   {policyError}
                 </div>
               )}
@@ -4236,7 +4722,7 @@ function SecurityReports() {
       </div>
 
       {reportError && (
-        <div className="glass-card" style={{ marginBottom: '18px', borderColor: 'rgba(244, 63, 94, 0.45)', background: 'rgba(244, 63, 94, 0.08)', color: '#fda4af', fontSize: '0.82rem' }}>
+        <div className="glass-card" style={{ marginBottom: '18px', borderColor: 'var(--danger-chip-border)', background: 'var(--danger-chip-bg)', color: 'var(--text-danger)', fontSize: '0.82rem' }}>
           {reportError}
         </div>
       )}
@@ -4247,20 +4733,20 @@ function SecurityReports() {
           style={{
             marginBottom: '18px',
             borderColor: csvNotice.status === 'success'
-              ? 'rgba(16, 185, 129, 0.4)'
+              ? 'var(--safe-chip-border)'
               : csvNotice.status === 'error'
-              ? 'rgba(244, 63, 94, 0.45)'
-              : 'rgba(56, 189, 248, 0.35)',
+              ? 'var(--danger-chip-border)'
+              : 'var(--orange-chip-border)',
             background: csvNotice.status === 'success'
-              ? 'rgba(16, 185, 129, 0.08)'
+              ? 'var(--safe-chip-bg)'
               : csvNotice.status === 'error'
-              ? 'rgba(244, 63, 94, 0.08)'
-              : 'rgba(56, 189, 248, 0.08)',
+              ? 'var(--danger-chip-bg)'
+              : 'var(--orange-chip-bg)',
             color: csvNotice.status === 'success'
-              ? '#6ee7b7'
+              ? 'var(--text-safe)'
               : csvNotice.status === 'error'
-              ? '#fda4af'
-              : '#7dd3fc',
+              ? 'var(--text-danger)'
+              : 'var(--text-orange-strong)',
             fontSize: '0.82rem'
           }}
         >
@@ -4391,72 +4877,142 @@ function SecurityReports() {
 // ==========================================
 function DemoBankApp({ onSwitchView }) {
   const [token, setToken] = useState(null);
+  const [deviceId, setDeviceId] = useState(null);
+  const [sessionId, setSessionId] = useState(null);
+  const [mfaPending, setMfaPending] = useState(false);
+  const [bankMfaCode, setBankMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
   const [username, setUsername] = useState('bob_finance');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [transferNotice, setTransferNotice] = useState({ status: 'idle', message: '' });
   const [sessionTerminated, setSessionTerminated] = useState(false);
   const [sessionReason, setSessionReason] = useState('');
-  // Generate a unique client IP per page load so brute-force quarantines on demo IPs don't persist
-  const [clientIp] = useState(() => `10.0.${Math.floor(Math.random()*50)+10}.${Math.floor(Math.random()*200)+10}`);
+  // Generate a unique client IP inside USER_CORPORATE per page load so repeated tests start cleanly
+  const [clientIp] = useState(() => `10.0.2.${Math.floor(Math.random()*180)+20}`);
+
+  const buildBankHeaders = (overrideToken = token, overrideDevice = deviceId) => {
+    const hdrs = { 'Authorization': `Bearer ${overrideToken}` };
+    if (overrideDevice) hdrs['X-Device-Id'] = overrideDevice;
+    return hdrs;
+  };
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || mfaPending) return;
     const interval = setInterval(async () => {
       try {
         const res = await fetch('/api/protected/finance/accounts', {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: buildBankHeaders()
         });
         if (res.status === 401 || res.status === 403) {
-           const data = await res.json();
+           const data = await res.json().catch(() => ({}));
            setToken(null);
+           setDeviceId(null);
+           setSessionId(null);
+           setMfaPending(false);
            setSessionTerminated(true);
            setSessionReason(data.detail || 'Zero Trust Session Revoked');
         }
       } catch(e) {}
     }, 3000);
     return () => clearInterval(interval);
-  }, [token, username]);
+  }, [token, deviceId, mfaPending, username]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError('');
     setSessionTerminated(false);
-    // Always clear any lingering quarantine on the client IP before trying to login
-    try { await fetch(`/api/siem/clear-quarantine?entity=${encodeURIComponent(clientIp)}`, { method: 'POST' }); } catch(e) {}
+    setTransferNotice({ status: 'idle', message: '' });
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, source_ip: clientIp, country: 'United States' })
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.token?.access_token) {
         setToken(data.token.access_token);
+        setDeviceId(data.auth?.assigned_device_id || null);
+        setSessionId(data.token.session_id || null);
+        setMfaPending(Boolean(data.mfa_required || data.session_status === 'STEP_UP_REQUIRED'));
+        setPassword('');
       } else {
-        setLoginError(data.detail);
+        setLoginError(formatApiErrorDetail(data, `Authentication failed (${res.status})`));
       }
     } catch(err) {
       setLoginError('Network Error: Cannot reach ZTNA backend');
     }
   };
 
+  const handleBankMfaVerify = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const trimmed = (bankMfaCode || '').trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setLoginError('Enter a valid 6-digit TOTP authenticator code.');
+      return;
+    }
+    setMfaBusy(true);
+    try {
+      const res = await fetch('/api/auth/mfa/verify', {
+        method: 'POST',
+        headers: { ...buildBankHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          mfa_code: trimmed,
+          session_id: sessionId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.access_token) {
+        setToken(data.access_token);
+        setMfaPending(false);
+        setBankMfaCode('');
+      } else {
+        setLoginError(formatApiErrorDetail(data, `MFA verification failed (${res.status})`));
+      }
+    } catch (err) {
+      setLoginError('Network error during MFA verification.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleBankLogout = async () => {
+    if (token) {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', headers: buildBankHeaders() });
+      } catch (e) {}
+    }
+    setToken(null);
+    setDeviceId(null);
+    setSessionId(null);
+    setMfaPending(false);
+    setBankMfaCode('');
+    setLoginError('');
+    setTransferNotice({ status: 'idle', message: '' });
+  };
+
   const handleTransfer = async () => {
+    setTransferNotice({ status: 'idle', message: '' });
     try {
       const res = await fetch('/api/protected/finance/transfer', {
         method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
+        headers: {
+          ...buildBankHeaders(),
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({ amount: "$500,000.00" })
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json();
-        alert(`ZTNA DENIED: ${data.detail}`);
+        setTransferNotice({ status: 'error', message: `ZTNA DENIED: ${formatApiErrorDetail(data, res.status)}` });
       } else {
-        alert('Wire Transfer Dispatched! ZTNA authorized the transaction.');
+        setTransferNotice({ status: 'success', message: `Wire Transfer Dispatched (${data.transfer_id || 'OK'}) — ZTNA verified trust & zone compliance.` });
       }
-    } catch(e) {}
+    } catch(e) {
+      setTransferNotice({ status: 'error', message: 'Network error while dispatching wire transfer.' });
+    }
   };
 
   if (sessionTerminated) {
@@ -4490,7 +5046,7 @@ function DemoBankApp({ onSwitchView }) {
     );
   }
 
-  if (!token) {
+  if (!token || mfaPending) {
     return (
       <div style={{
         position: 'relative',
@@ -4515,9 +5071,49 @@ function DemoBankApp({ onSwitchView }) {
               <Database size={28} color="var(--text-btn-primary)" />
             </div>
             <h2 style={{ color: 'var(--text-strong)', fontSize: '1.48rem', fontWeight: 700 }}>Global Trust Bank</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '4px' }}>Employee Treasury Portal • Protected by ZTNA Sentinel</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '4px' }}>
+              {mfaPending ? 'Step-Up MFA Verification Required' : 'Employee Treasury Portal • Protected by ZTNA Sentinel'}
+            </p>
           </div>
 
+          {mfaPending ? (
+            <form onSubmit={handleBankMfaVerify}>
+              <div style={{
+                padding: '11px 12px',
+                borderRadius: '8px',
+                background: 'var(--orange-chip-bg)',
+                border: '1px solid var(--orange-chip-border)',
+                color: 'var(--text-orange-strong)',
+                fontSize: '0.78rem',
+                marginBottom: '16px',
+                lineHeight: 1.45
+              }}>
+                Account <strong className="font-mono">{username}</strong> requires a 6-digit RFC 6238 TOTP code before unlocking Treasury Banking endpoints.
+              </div>
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.76rem', marginBottom: '5px', fontWeight: 600 }}>6-Digit Authenticator Code</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={bankMfaCode}
+                  onChange={e => setBankMfaCode(e.target.value)}
+                  placeholder="Enter 6-digit TOTP"
+                  style={{ width: '100%', padding: '11px 12px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: 'var(--text-strong)', fontSize: '1rem', fontFamily: 'var(--font-mono)', letterSpacing: '0.2em', textAlign: 'center' }}
+                  autoFocus
+                  required
+                />
+              </div>
+              {loginError && <div className="badge badge-deny" style={{ width: '100%', justifyContent: 'center', padding: '8px', marginBottom: '14px' }}>{loginError}</div>}
+              <button type="submit" className="btn-primary" disabled={mfaBusy} style={{ width: '100%', justifyContent: 'center', padding: '11px', fontSize: '0.92rem', marginBottom: '10px' }}>
+                <Key size={15} /> <span>{mfaBusy ? 'Verifying...' : 'Verify MFA & Enter Vault'}</span>
+              </button>
+              <button type="button" className="btn-secondary" onClick={handleBankLogout} style={{ width: '100%', justifyContent: 'center' }}>
+                Cancel &amp; Sign Out
+              </button>
+            </form>
+          ) : (
+          <>
           <div style={{ marginBottom: '16px' }}>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-orange-accent)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '6px', fontWeight: 700 }}>1-Click Sample Accounts</div>
             <div style={{ display: 'flex', gap: '6px' }}>
@@ -4553,6 +5149,8 @@ function DemoBankApp({ onSwitchView }) {
               <Lock size={15} /> <span>Sign In Safely</span>
             </button>
           </form>
+          </>
+          )}
           
           <div style={{ marginTop: '18px', textAlign: 'center', fontSize: '0.72rem', color: 'var(--text-dim)', lineHeight: '1.6' }}>
             Device IP Address: <span className="font-mono" style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>{clientIp}</span>
@@ -4580,7 +5178,7 @@ function DemoBankApp({ onSwitchView }) {
             <span>SESSION PROTECTED</span>
           </div>
           <ThemeToggle />
-          <button className="btn-secondary" onClick={() => setToken(null)}>Sign Out</button>
+          <button className="btn-secondary" onClick={handleBankLogout}>Sign Out</button>
           <button className="btn-primary" onClick={onSwitchView}>Security Center →</button>
         </div>
       </header>
@@ -4634,6 +5232,19 @@ function DemoBankApp({ onSwitchView }) {
               </button>
             </div>
             <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '12px' }}>* Requires Trust Score &ge; 88, healthy laptop status, and active firewall pass.</p>
+            {transferNotice.status !== 'idle' && (
+              <div style={{
+                marginTop: '12px',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                fontSize: '0.78rem',
+                background: transferNotice.status === 'success' ? 'var(--safe-chip-bg)' : 'var(--danger-chip-bg)',
+                border: `1px solid ${transferNotice.status === 'success' ? 'var(--safe-chip-border)' : 'var(--danger-chip-border)'}`,
+                color: transferNotice.status === 'success' ? 'var(--text-safe)' : 'var(--text-danger)'
+              }}>
+                {transferNotice.message}
+              </div>
+            )}
           </div>
         </div>
         {/* Read-Only Zero Trust Enforcement Notice (Simulator Controls Restricted to SOC Admin) */}
@@ -4648,10 +5259,11 @@ function DemoBankApp({ onSwitchView }) {
             Attack scenario simulations require an authenticated <strong style={{ color: 'var(--text-strong)' }}>SOC Admin</strong> session with MFA verified (<span style={{ fontFamily: 'monospace', color: 'var(--text-orange-accent)' }}>POL-SIM-001</span>) and cannot be triggered from Finance client sessions.
           </div>
           <button
+            className="btn-primary"
             onClick={onSwitchView}
-            style={{ padding: '10px 14px', background: '#06b6d4', border: 'none', color: '#fff', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+            style={{ justifyContent: 'center' }}
           >
-            Open SOC Admin Portal
+            Open SOC Admin Portal →
           </button>
         </div>
       </div>
@@ -4718,23 +5330,53 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
 
   if (validatingAuth) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center', background: '#050810', gap: '14px' }}>
-        <ShieldCheck size={42} color="#06b6d4" />
-        <h2 style={{ color: '#fff', fontSize: '1.15rem', margin: 0 }}>Validating Zero Trust SOC Session...</h2>
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100vh',
+        width: '100vw',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'var(--bg-primary)',
+        backgroundImage: 'var(--bg-ambient)',
+        backgroundSize: '100% 100%, 100% 100%, 100% 100%, 42px 42px, 42px 42px',
+        gap: '14px'
+      }}>
+        <div className="float-hero" style={{ width: '64px', height: '64px', borderRadius: '16px', background: 'var(--orange-chip-bg)', border: '1px solid var(--border-active)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <ShieldCheck size={34} color="var(--orange-primary)" />
+        </div>
+        <h2 style={{ color: 'var(--text-strong)', fontSize: '1.15rem', margin: 0 }}>Validating Zero Trust SOC Session...</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', margin: 0 }}>Verifying active token, role clearance, and device binding.</p>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center', background: '#050810', padding: '24px' }}>
-      <div className="glass-card" style={{ width: '430px', maxWidth: '100%', padding: '32px', background: '#0f172a', border: '1px solid #334155' }}>
+    <div style={{
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100vh',
+      width: '100vw',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'var(--bg-primary)',
+      backgroundImage: 'var(--bg-ambient)',
+      backgroundSize: '100% 100%, 100% 100%, 100% 100%, 42px 42px, 42px 42px',
+      padding: '24px'
+    }}>
+      <div style={{ position: 'absolute', top: 20, right: 24 }}>
+        <ThemeToggle />
+      </div>
+      <SpotlightCard style={{ width: '430px', maxWidth: '100%', padding: '32px', borderColor: 'var(--border-medium)' }}>
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-          <ShieldCheck size={44} color="#06b6d4" style={{ marginBottom: '12px' }} />
-          <h2 style={{ color: '#fff', fontSize: '1.35rem', margin: '0 0 6px 0' }}>
+          <div className="float-hero" style={{ width: '58px', height: '58px', borderRadius: '16px', background: 'var(--btn-primary-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', boxShadow: 'var(--btn-primary-shadow)' }}>
+            <ShieldCheck size={30} color="var(--text-btn-primary)" />
+          </div>
+          <h2 style={{ color: 'var(--text-strong)', fontSize: '1.35rem', margin: '0 0 6px 0', fontWeight: 700 }}>
             {isStepUpPending ? 'SOC Admin Step-Up MFA' : 'SOC Admin Authentication'}
           </h2>
-          <p style={{ color: '#94a3b8', fontSize: '0.82rem', margin: 0, lineHeight: 1.45 }}>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0, lineHeight: 1.45 }}>
             {isStepUpPending
               ? 'Zero Trust requires verified TOTP MFA before unlocking telemetry streams, SIEM logs, or policy controls.'
               : 'Sign in with an authorized ADMIN identity. Telemetry polling and WebSockets stay locked until MFA is verified.'}
@@ -4743,9 +5385,9 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
 
         {(formError || authError) && (
           <div style={{
-            background: 'rgba(239, 68, 68, 0.12)',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            color: '#fca5a5',
+            background: 'var(--danger-chip-bg)',
+            border: '1px solid var(--danger-chip-border)',
+            color: 'var(--text-danger)',
             padding: '10px 12px',
             borderRadius: '8px',
             fontSize: '0.8rem',
@@ -4759,22 +5401,22 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
         {isStepUpPending ? (
           <form onSubmit={handleMfaSubmit}>
             <div style={{
-              background: 'rgba(2, 132, 199, 0.1)',
-              border: '1px solid rgba(56, 189, 248, 0.25)',
+              background: 'var(--bg-inset)',
+              border: '1px solid var(--orange-chip-border)',
               borderRadius: '8px',
               padding: '12px',
               marginBottom: '18px',
               fontSize: '0.78rem',
-              color: '#cbd5e1',
+              color: 'var(--text-muted)',
               lineHeight: 1.5
             }}>
-              <div><strong style={{ color: '#fff' }}>Operator:</strong> <span className="font-mono">{authSession.username}</span> ({authSession.role})</div>
-              <div><strong style={{ color: '#fff' }}>Device ID:</strong> <span className="font-mono">{authSession.deviceId || 'N/A'}</span></div>
-              <div><strong style={{ color: '#fff' }}>Session Status:</strong> <span className="font-mono" style={{ color: '#fbbf24' }}>{authSession.sessionStatus}</span></div>
+              <div><strong style={{ color: 'var(--text-strong)' }}>Operator:</strong> <span className="font-mono">{authSession.username}</span> ({authSession.role})</div>
+              <div><strong style={{ color: 'var(--text-strong)' }}>Device ID:</strong> <span className="font-mono">{authSession.deviceId || 'N/A'}</span></div>
+              <div><strong style={{ color: 'var(--text-strong)' }}>Session Status:</strong> <span className="font-mono" style={{ color: 'var(--text-orange-accent)', fontWeight: 700 }}>{authSession.sessionStatus}</span></div>
             </div>
 
             <div style={{ marginBottom: '18px' }}>
-              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+              <label style={{ display: 'block', color: 'var(--text-orange-accent)', fontSize: '0.78rem', marginBottom: '6px', fontWeight: 600 }}>
                 6-Digit TOTP Code
               </label>
               <input
@@ -4784,7 +5426,7 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
                 placeholder="Enter 6-digit authenticator code"
                 value={mfaCode}
                 onChange={e => setMfaCode(e.target.value)}
-                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff', fontFamily: 'monospace', letterSpacing: '0.2em', textAlign: 'center', fontSize: '1.05rem' }}
+                style={{ width: '100%', padding: '12px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: 'var(--text-strong)', fontFamily: 'var(--font-mono)', letterSpacing: '0.2em', textAlign: 'center', fontSize: '1.05rem' }}
                 autoFocus
                 required
               />
@@ -4792,25 +5434,27 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
 
             <button
               type="submit"
+              className="btn-primary"
               disabled={submitting}
-              style={{ width: '100%', padding: '12px', background: '#06b6d4', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', fontSize: '0.95rem', marginBottom: '10px' }}
+              style={{ width: '100%', padding: '12px', justifyContent: 'center', fontSize: '0.95rem', marginBottom: '10px' }}
             >
               {submitting ? 'Verifying TOTP...' : 'Verify MFA & Unlock SOC'}
             </button>
 
             <button
               type="button"
+              className="btn-secondary"
               onClick={handleCancelStepUp}
               disabled={submitting}
-              style={{ width: '100%', padding: '10px', background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '8px', cursor: 'pointer', fontSize: '0.84rem' }}
+              style={{ width: '100%', padding: '10px', justifyContent: 'center', fontSize: '0.84rem' }}
             >
-              Cancel & Sign Out
+              Cancel &amp; Sign Out
             </button>
           </form>
         ) : (
           <form onSubmit={handleLoginSubmit}>
             <div style={{ marginBottom: '14px' }}>
-              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+              <label style={{ display: 'block', color: 'var(--text-orange-accent)', fontSize: '0.78rem', marginBottom: '6px', fontWeight: 600 }}>
                 Admin Username
               </label>
               <input
@@ -4818,14 +5462,14 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
                 value={username}
                 onChange={e => setUsername(e.target.value)}
                 placeholder="e.g. alice_admin"
-                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }}
+                style={{ width: '100%', padding: '12px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: 'var(--text-strong)' }}
                 autoFocus
                 required
               />
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '6px' }}>
+              <label style={{ display: 'block', color: 'var(--text-orange-accent)', fontSize: '0.78rem', marginBottom: '6px', fontWeight: 600 }}>
                 Password
               </label>
               <input
@@ -4833,30 +5477,31 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="Enter password"
-                style={{ width: '100%', padding: '12px', background: '#070b12', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: '#fff' }}
+                style={{ width: '100%', padding: '12px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: 'var(--text-strong)' }}
                 required
               />
             </div>
 
             <button
               type="submit"
+              className="btn-primary"
               disabled={submitting}
-              style={{ width: '100%', padding: '12px', background: '#06b6d4', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: submitting ? 'not-allowed' : 'pointer', fontSize: '0.95rem' }}
+              style={{ width: '100%', padding: '12px', justifyContent: 'center', fontSize: '0.95rem' }}
             >
               {submitting ? 'Authenticating...' : 'Authenticate to SOC'}
             </button>
           </form>
         )}
 
-        <div style={{ marginTop: '20px', paddingTop: '14px', borderTop: '1px solid #1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
-          <button onClick={onBackLanding} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}>
+        <div style={{ marginTop: '20px', paddingTop: '14px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
+          <button onClick={onBackLanding} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontWeight: 600 }}>
             &larr; Mode Selector
           </button>
-          <button onClick={onOpenBank} style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', padding: 0 }}>
+          <button onClick={onOpenBank} style={{ background: 'transparent', border: 'none', color: 'var(--text-orange-accent)', cursor: 'pointer', padding: 0, fontWeight: 600 }}>
             Open Client Bank Portal &rarr;
           </button>
         </div>
-      </div>
+      </SpotlightCard>
     </div>
   );
 }
@@ -4892,9 +5537,9 @@ function SocDashboardPortal({ activeTab, setActiveTab, onSwitchView, onBackLandi
             margin: '16px 28px 0 28px',
             padding: '10px 14px',
             borderRadius: '8px',
-            background: 'rgba(245, 158, 11, 0.1)',
-            border: '1px solid rgba(245, 158, 11, 0.35)',
-            color: '#fcd34d',
+            background: 'var(--orange-chip-bg)',
+            border: '1px solid var(--orange-chip-border)',
+            color: 'var(--text-orange-strong)',
             fontSize: '0.78rem',
             lineHeight: 1.45
           }}>

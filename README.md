@@ -134,9 +134,9 @@ python test-microsegmentation.py
 3. **Continuous Authentication & Posture Assessment**:
    - Live authenticated sessions list with real-time trust decay countdown.
    - Endpoint posture checklist (Disk encryption, EDR, Host Firewall, MDM).
-   - Interactive Step-Up MFA challenge emulator (Test code: `123456`).
+   - Interactive Step-Up MFA challenge verification (RFC 6238 6-digit TOTP; dev runners bootstrap ephemeral secrets via `ZTNA_BOOTSTRAP_DEMO_MFA=true`).
 4. **Interactive Attack & Access Simulator**:
-   - One-click trigger for all 6 core evaluation scenarios with live JSON telemetry output.
+   - One-click trigger for all 10 security & UEBA evaluation scenarios with live JSON telemetry output.
 5. **Zero Trust Policy Engine (ABAC)**:
    - Configurable policy rules table per resource, required roles, posture, and minimum trust score.
    - Interactive modal to deploy new custom zero-trust rules on the fly.
@@ -151,8 +151,8 @@ python test-microsegmentation.py
 
 | Username | Password | Role | Department | Bound Device ID | MFA |
 |---|---|---|---|---|---|
-| `alice_admin` | `AdminPass2026!` | `ADMIN` | Security Operations | `DEV-CORP-MAC-01` | Enabled (Code: `123456`) |
-| `bob_finance` | `FinancePass2026!` | `FINANCE` | Treasury & Finance | `DEV-CORP-WIN-02` | Enabled (Code: `123456`) |
+| `alice_admin` | `AdminPass2026!` | `ADMIN` | Security Operations | `DEV-CORP-MAC-01` | RFC 6238 TOTP (printed on dev launch via `run.ps1`) |
+| `bob_finance` | `FinancePass2026!` | `FINANCE` | Treasury & Finance | `DEV-CORP-WIN-02` | RFC 6238 TOTP (printed on dev launch via `run.ps1`) |
 | `carol_hr` | `HRPass2026!` | `HR` | People & Operations | `DEV-CORP-WIN-03` | Disabled |
 | `dave_dev` | `DevPass2026!` | `EMPLOYEE` | Software Engineering | `DEV-CORP-LINUX-04` | Disabled |
 | `mallory_attacker`| `RoguePass2026!`| `GUEST` | Rogue Contractor | `DEV-ROGUE-UNMANAGED` | N/A (Untrusted) |

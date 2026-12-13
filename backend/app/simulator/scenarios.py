@@ -162,7 +162,7 @@ class ScenarioSimulator:
                     }
 
         for s in sessions_by_recent:
-            if s.get("status") in ["ACTIVE", "STEP_UP_REQUIRED"]:
+            if s.get("status") in ["ACTIVE", "STEP_UP_REQUIRED"] and s.get("role") != "ADMIN":
                 return {
                     "username": s.get("username", default_user),
                     "role": s.get("role", default_role),
@@ -170,12 +170,15 @@ class ScenarioSimulator:
                     "session_id": s.get("session_id")
                 }
 
+        from ..auth.idp import USERS_DB
         chosen_user = target_username or default_user
-        fallback_role = "ADMIN" if chosen_user == "alice_admin" else default_role
+        user_record = USERS_DB.get(chosen_user, {})
+        fallback_role = user_record.get("role", "ADMIN" if chosen_user == "alice_admin" else default_role)
+        fallback_device = user_record.get("assigned_device_id", "DEV-CORP-WIN-02")
         return {
             "username": chosen_user,
             "role": fallback_role,
-            "device_id": "DEV-CORP-WIN-02",
+            "device_id": fallback_device,
             "session_id": None
         }
 
@@ -185,7 +188,7 @@ class ScenarioSimulator:
             "trust_decay": lambda: self.run_trust_decay_simulation(target_username=target_username),
             "lateral_attack": self.run_lateral_movement_attack,
             "posture_degrade": lambda: self.run_posture_degradation(target_username=target_username),
-            "brute_force": self.run_brute_force_attack,
+            "brute_force": lambda: self.run_brute_force_attack(target_username=target_username),
             "impossible_travel": lambda: self.run_impossible_travel(target_username=target_username),
             "behavioral_anomaly": lambda: self.run_behavioral_anomaly(target_username=target_username),
             "suspicious_access": lambda: self.run_suspicious_access_pattern(target_username=target_username),
@@ -521,10 +524,10 @@ class ScenarioSimulator:
         self.log_event("scenario_completed", result)
         return result
 
-    def run_brute_force_attack(self) -> Dict[str, Any]:
+    def run_brute_force_attack(self, target_username: Optional[str] = None) -> Dict[str, Any]:
         """Scenario 5: Brute Force Credential Attack & Automated Quarantine"""
         attacker_ip = "198.51.100.77"
-        target_user = "alice_admin"
+        target_user = target_username or "carol_hr"
 
         results = []
         last_alert = None
@@ -663,7 +666,7 @@ class ScenarioSimulator:
         return result
 
     # ------------------------------------------------------------------ #
-    # Scenarios 7 - 10 (New Member 3 Security Intelligence Scenarios)
+    # Scenarios 7 - 10 (Advanced Behavioral & Correlated Security Scenarios)
     # ------------------------------------------------------------------ #
     def run_behavioral_anomaly(self, target_username: Optional[str] = None) -> Dict[str, Any]:
         """Scenario 7: Behavioral Anomaly (New Unmanaged Device + Off-Hours Sensitive Access)"""

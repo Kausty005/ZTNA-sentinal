@@ -13,7 +13,12 @@ services:
     ports:
       - "8090:8000"
     environment:
-      - ZTNA_JWT_SECRET=ztna_super_secret_enterprise_key_2026_mark2
+      - ZTNA_ENV=development
+      - ZTNA_ENABLE_SIMULATOR=true
+      - ZTNA_BOOTSTRAP_DEMO_MFA=true
+      - ZTNA_TRUSTED_PROXY_IPS=10.0.2.30
+      - ZTNA_CORS_ORIGINS=http://localhost:3050,http://127.0.0.1:3050
+      - ZTNA_JWT_SECRET=${ZTNA_JWT_SECRET:-ztna_compose_dev_session_signing_key_override_for_prod_2026}
     volumes:
       - ./network:/app/network
     healthcheck:
@@ -41,6 +46,8 @@ services:
     volumes:
       - ./dashboard:/app
     environment:
+      - BACKEND_HOST=ztna-controller
+      - BACKEND_PORT=8000
       - ZTNA_BACKEND_HOST=ztna-controller
       - ZTNA_BACKEND_PORT=8000
     command: sh -c "node server.js"
@@ -50,8 +57,8 @@ services:
       ztna-controller:
         condition: service_healthy
     networks:
-      dmz_net:
-        ipv4_address: 10.0.1.30
+      corp_net:
+        ipv4_address: 10.0.2.30
 
 networks:
   dmz_net:
