@@ -128,7 +128,6 @@ const MoonIcon = (props) => (
 // ==========================================
 const ZtnaContext = createContext();
 
-<<<<<<< HEAD
 const shouldClearSessionOnMfaResponse = (status, detail) => {
   if (status !== 401) return false;
   const normalized = typeof detail === 'string' ? detail.trim() : '';
@@ -368,6 +367,14 @@ const INITIAL_NETWORK_TOPOLOGY = {
 };
 
 const ZtnaProvider = ({ children, socActive = true }) => {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('ztna-color-mode') || 'light';
+    } catch (e) {
+      return 'light';
+    }
+  });
+
   const readStoredAuthSession = () => {
     try {
       const raw = window.sessionStorage.getItem('ztna_auth_session');
@@ -378,16 +385,6 @@ const ZtnaProvider = ({ children, socActive = true }) => {
   };
 
   const initialStoredSession = readStoredAuthSession();
-=======
-const ZtnaProvider = ({ children }) => {
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem('ztna-color-mode') || 'light';
-    } catch (e) {
-      return 'light';
-    }
-  });
->>>>>>> kaustubh
   const [connected, setConnected] = useState(false);
   const [stats, setStats] = useState(INITIAL_SOC_STATS);
   const [auditLogs, setAuditLogs] = useState([]);
@@ -1178,10 +1175,10 @@ const ZtnaProvider = ({ children }) => {
     }
   };
 
-<<<<<<< HEAD
   const clearQuarantineFeedback = () => {
     setQuarantineActionState({ status: 'idle', message: '', entity: '', cleared: null });
-=======
+  };
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
@@ -1191,7 +1188,6 @@ const ZtnaProvider = ({ children }) => {
 
   const toggleTheme = () => {
     setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
->>>>>>> kaustubh
   };
 
   return (
@@ -1211,7 +1207,6 @@ const ZtnaProvider = ({ children }) => {
         nftablesStatus,
         zoneMatrix,
         telemetryLoading,
-        scenarioRunning,
         scenarioRunning,
         lastScenarioResult,
         clearingQuarantine,
@@ -1493,13 +1488,8 @@ function Sidebar({ activeTab, setActiveTab }) {
 }
 
 // Topbar Header
-<<<<<<< HEAD
-function Topbar({ activeTab, onSwitchView, theme, setTheme }) {
-  const { connected, refreshData, authSession, logoutAdmin } = useZtna();
-=======
 function Topbar({ activeTab, onSwitchView }) {
-  const { connected, refreshData } = useZtna();
->>>>>>> kaustubh
+  const { connected, refreshData, authSession, logoutAdmin } = useZtna();
   const [syncing, setSyncing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const titles = {
@@ -1597,10 +1587,9 @@ function Topbar({ activeTab, onSwitchView }) {
           }}>
             {initials}
           </div>
-<<<<<<< HEAD
           <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
             <span style={{ fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-main)' }}>{displayName}</span>
-            <span className="font-mono" style={{ fontSize: '0.64rem', color: 'var(--text-cyan)' }}>
+            <span className="font-mono" style={{ fontSize: '0.64rem', color: 'var(--text-orange-accent)' }}>
               {authSession?.username || 'admin'} • {authSession?.deviceId || 'No Device'}
             </span>
           </div>
@@ -1608,14 +1597,11 @@ function Topbar({ activeTab, onSwitchView }) {
             className="btn-secondary"
             onClick={handleLogout}
             disabled={loggingOut}
-            style={{ marginLeft: '6px', borderColor: 'rgba(244, 63, 94, 0.35)', color: '#fda4af' }}
+            style={{ marginLeft: '6px', borderColor: 'var(--danger-chip-border)', color: 'var(--text-danger)' }}
             title="Sign out and revoke SOC session"
           >
             <span>{loggingOut ? 'Signing Out...' : 'Logout'}</span>
           </button>
-=======
-          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-main)' }}>Security Admin</span>
->>>>>>> kaustubh
         </div>
       </div>
     </header>
@@ -1640,14 +1626,11 @@ function SocOverview({ setActiveTab }) {
     scenarioRunning
   } = useZtna();
   const [filterDecision, setFilterDecision] = useState('ALL');
-<<<<<<< HEAD
   const quarantinedIps = Array.isArray(quarantined?.ips) ? quarantined.ips : [];
   const quarantinedDevices = Array.isArray(quarantined?.devices) ? quarantined.devices : [];
   const totalQuarantined = quarantinedIps.length + quarantinedDevices.length;
-=======
   const [searchQuery, setSearchQuery] = useState('');
   const [streamPaused, setStreamPaused] = useState(false);
->>>>>>> kaustubh
 
   const displayedLogs = streamPaused ? auditLogs.slice(0, 40) : auditLogs;
   const filteredLogs = displayedLogs.filter(log => {
@@ -2035,21 +2018,13 @@ function SocOverview({ setActiveTab }) {
                         style={{
                           background: 'transparent',
                           border: 'none',
-<<<<<<< HEAD
-                          color: clearingQuarantine ? 'var(--text-dim)' : 'var(--text-cyan)',
-=======
-                          color: 'var(--text-orange-accent)',
->>>>>>> kaustubh
+                          color: clearingQuarantine ? 'var(--text-dim)' : 'var(--text-orange-accent)',
                           fontSize: '0.7rem',
                           cursor: clearingQuarantine ? 'not-allowed' : 'pointer',
                           fontWeight: 600
                         }}
                       >
-<<<<<<< HEAD
                         {clearingQuarantine ? 'Lifting...' : 'Lift Quarantine'}
-=======
-                        Unblock IP
->>>>>>> kaustubh
                       </button>
                     </div>
                   </div>
@@ -2182,77 +2157,54 @@ function SocOverview({ setActiveTab }) {
 
 // Tab 2: Micro-Segmentation Topology, Linux nftables & Lateral Movement Workbench
 function TopologyMap() {
-<<<<<<< HEAD
-<<<<<<< HEAD
-  const { trafficFlows, nftablesStatus, allowlistRules, zoneMatrix, clearQuarantine, refreshData } = useZtna();
-=======
-  const { trafficFlows, networkTopology, telemetryLoading, endpointErrors, refreshData, authFetch } = useZtna();
->>>>>>> omkar
-=======
-  const { theme, trafficFlows, nftablesStatus, allowlistRules, zoneMatrix, clearQuarantine, refreshData } = useZtna();
+  const {
+    theme,
+    trafficFlows,
+    networkTopology,
+    nftablesStatus,
+    zoneMatrix,
+    telemetryLoading,
+    endpointErrors,
+    clearQuarantine,
+    refreshData,
+    authFetch
+  } = useZtna();
   const isLight = theme === 'light';
->>>>>>> kaustubh
   const [sourceZone, setSourceZone] = useState('USER_CORPORATE');
   const [destZone, setDestZone] = useState('FINANCE_ZONE');
-  const [targetPort, setTargetPort] = useState(443);
-  const [userRole, setUserRole] = useState('FINANCE');
-  const [trustScore, setTrustScore] = useState(88);
   const [attachToken, setAttachToken] = useState(false);
   const [trustScoreInput, setTrustScoreInput] = useState('88');
   const [simulating, setSimulating] = useState(false);
-<<<<<<< HEAD
   const [flowFilter, setFlowFilter] = useState('ALL');
-  const [subTab, setSubTab] = useState('inspector'); // 'inspector', 'matrix', 'nftables', 'tests'
-  const [testSuiteReport, setTestSuiteReport] = useState(null);
-  const [runningTests, setRunningTests] = useState(false);
-  const [quarantineIpInput, setQuarantineIpInput] = useState('');
-  const [showAllowlistModal, setShowAllowlistModal] = useState(false);
-  const [newRule, setNewRule] = useState({
-    name: 'Dev Workstation to HR API',
-    source_zone: 'USER_CORPORATE',
-    dest_zone: 'HR_ZONE',
-    protocol: 'TCP',
-    ports: '443, 8090',
-    min_trust: 65,
-    allowed_roles: ['EMPLOYEE', 'HR', 'ADMIN'],
-    requires_ztna_token: true,
-    description: 'Custom brokered inter-zone allowlist policy'
-  });
-
-  // Live SVG Packet Animation State
+  const [subTab, setSubTab] = useState('inspector'); // 'inspector', 'matrix', 'nftables'
   const [packetAnim, setPacketAnim] = useState(null);
   const animRafRef = useRef(null);
   const lastFlowIdRef = useRef(null);
-
-  const zones = [
-    { id: 'DMZ_PUBLIC', name: 'Public Entry', subnet: '10.0.1.0/24', icon: Globe, color: isLight ? '#b45309' : '#fed7aa', tier: 'Zone 1', x: 100, isolated: false },
-    { id: 'USER_CORPORATE', name: 'Employee Laptops', subnet: '10.0.2.0/24', icon: Laptop, color: isLight ? '#d97706' : '#fdba74', tier: 'Zone 2', x: 300, isolated: false },
-    { id: 'HR_ZONE', name: 'HR & Payroll', subnet: '10.0.3.0/24', icon: Database, color: isLight ? '#ea580c' : '#fb923c', tier: 'Zone 3', x: 500, isolated: true },
-    { id: 'FINANCE_ZONE', name: 'Finance & Bank', subnet: '10.0.4.0/24', icon: Lock, color: isLight ? '#c2410c' : '#f97316', tier: 'Zone 4', x: 700, isolated: true },
-    { id: 'ADMIN_CORE', name: 'Core Servers', subnet: '10.0.5.0/24', icon: Server, color: isLight ? '#9a3412' : '#ea580c', tier: 'Zone 5', x: 900, isolated: true }
-  ];
-=======
   const [flowError, setFlowError] = useState('');
   const [lastFlowResult, setLastFlowResult] = useState(null);
   const simulatingRef = useRef(false);
 
   const zoneVisualMeta = {
-    DMZ_PUBLIC: { icon: Globe, tier: 'Tier 1' },
-    USER_CORPORATE: { icon: Laptop, tier: 'Tier 2' },
-    HR_ZONE: { icon: Database, tier: 'Tier 3' },
-    FINANCE_ZONE: { icon: Lock, tier: 'Tier 4' },
-    ADMIN_CORE: { icon: Server, tier: 'Tier 5' }
+    DMZ_PUBLIC: { icon: Globe, tier: 'Zone 1', lightColor: '#b45309', darkColor: '#fed7aa', x: 100, isolated: false },
+    USER_CORPORATE: { icon: Laptop, tier: 'Zone 2', lightColor: '#d97706', darkColor: '#fdba74', x: 300, isolated: false },
+    HR_ZONE: { icon: Database, tier: 'Zone 3', lightColor: '#ea580c', darkColor: '#fb923c', x: 500, isolated: true },
+    FINANCE_ZONE: { icon: Lock, tier: 'Zone 4', lightColor: '#c2410c', darkColor: '#f97316', x: 700, isolated: true },
+    ADMIN_CORE: { icon: Server, tier: 'Zone 5', lightColor: '#9a3412', darkColor: '#ea580c', x: 900, isolated: true }
   };
 
   const serverZones = Array.isArray(networkTopology?.zones) ? networkTopology.zones : [];
-  const zones = serverZones.map(z => ({
-    ...z,
-    icon: (zoneVisualMeta[z.id] && zoneVisualMeta[z.id].icon) || Server,
-    tier: (zoneVisualMeta[z.id] && zoneVisualMeta[z.id].tier) || `Tier ${z.trust_level || '?'}`,
-    color: z.color || '#38bdf8'
-  }));
+  const zones = serverZones.map((z, idx) => {
+    const meta = zoneVisualMeta[z.id] || {};
+    return {
+      ...z,
+      icon: meta.icon || Server,
+      tier: meta.tier || `Zone ${z.trust_level || '?'}`,
+      color: (isLight ? meta.lightColor : meta.darkColor) || z.color || '#f97316',
+      x: meta.x ?? (100 + idx * 200),
+      isolated: typeof z.isolated === 'boolean' ? z.isolated : Boolean(meta.isolated)
+    };
+  });
   const selectableZones = zones.length > 0 ? zones : SUPPORTED_NETWORK_ZONES.map(id => ({ id, name: id, subnet: '' }));
->>>>>>> omkar
 
   const zoneCoords = {
     DMZ_PUBLIC: { x: 100, y: 26 },
@@ -2375,14 +2327,6 @@ function TopologyMap() {
     simulatingRef.current = true;
     setSimulating(true);
     try {
-<<<<<<< HEAD
-      const effectiveTrust = attachToken ? trustScore : 0.0;
-      const url = `/api/network/simulate-flow?source_zone=${sourceZone}&dest_zone=${destZone}&port=${targetPort}&has_token=${attachToken}&trust_score=${effectiveTrust}&user_role=${encodeURIComponent(userRole)}`;
-      const res = await fetch(url, { method: 'POST' });
-      const flow = await res.json();
-      triggerPacketAnimation(flow.source_zone, flow.dest_zone, flow.allowed, `TCP:${flow.port}`);
-      lastFlowIdRef.current = flow.id;
-=======
       const qs = new URLSearchParams({
         source_zone: normSource,
         dest_zone: normDest,
@@ -2399,7 +2343,17 @@ function TopologyMap() {
         return;
       }
       setLastFlowResult(data);
->>>>>>> omkar
+      if (data?.source_zone && data?.dest_zone) {
+        triggerPacketAnimation(
+          data.source_zone,
+          data.dest_zone,
+          Boolean(data.allowed),
+          `${data.protocol || 'TCP'}:${data.port || 443}`
+        );
+        if (data.id) {
+          lastFlowIdRef.current = data.id;
+        }
+      }
       await refreshData();
     } catch (e) {
       console.error(e);
@@ -2407,74 +2361,6 @@ function TopologyMap() {
     } finally {
       simulatingRef.current = false;
       setSimulating(false);
-    }
-  };
-
-  const handleRunLateralSuite = async () => {
-    setRunningTests(true);
-    try {
-      const res = await fetch('/api/network/test-lateral-movement', { method: 'POST' });
-      const report = await res.json();
-      setTestSuiteReport(report);
-      triggerPacketAnimation('USER_CORPORATE', 'FINANCE_ZONE', true, '8-TEST SUITE');
-      await refreshData();
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setRunningTests(false);
-    }
-  };
-
-  const handleToggleRule = async (ruleId) => {
-    try {
-      await fetch(`/api/network/allowlist/${ruleId}/toggle`, { method: 'POST' });
-      await refreshData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleDeleteRule = async (ruleId) => {
-    try {
-      await fetch(`/api/network/allowlist/${ruleId}`, { method: 'DELETE' });
-      await refreshData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleAddAllowlistRule = async (e) => {
-    e.preventDefault();
-    try {
-      const parsedPorts = String(newRule.ports)
-        .split(',')
-        .map(s => parseInt(s.trim(), 10))
-        .filter(n => !isNaN(n) && n > 0 && n <= 65535);
-      await fetch('/api/network/allowlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...newRule,
-          ports: parsedPorts.length ? parsedPorts : [443]
-        })
-      });
-      setShowAllowlistModal(false);
-      await refreshData();
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleQuarantineIp = async () => {
-    if (!quarantineIpInput.trim()) return;
-    try {
-      await fetch(`/api/network/quarantine?ip=${encodeURIComponent(quarantineIpInput.trim())}&reason=SecOps+Manual+nftables+Drop`, {
-        method: 'POST'
-      });
-      setQuarantineIpInput('');
-      await refreshData();
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -2506,46 +2392,8 @@ function TopologyMap() {
               </div>
               <div className="kpi-subtext" style={{ color: 'var(--text-orange-accent)' }}>Default-Deny (Block Unless Allowed)</div>
             </div>
-<<<<<<< HEAD
-            <div className="kpi-subtext" style={{ color: '#34d399' }}>Default-Deny (policy drop)</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#34d399' }}>
-            <ShieldCheck size={18} />
-          </div>
-        </div>
-
-<<<<<<< HEAD
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Permitted Flows</div>
-            <div className="kpi-value" style={{ color: '#34d399' }}>{counters.allow_packets}</div>
-            <div className="kpi-subtext">{counters.pdp_lease_packets} via PDP ephemeral leases</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.12)', color: '#38bdf8' }}>
-            <Activity size={18} />
-          </div>
-        </div>
-
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Blocked Lateral / Drops</div>
-            <div className="kpi-value" style={{ color: totalDrops > 0 ? '#fb7185' : '#fff' }}>{totalDrops}</div>
-            <div className="kpi-subtext">{counters.lateral_block_drops} lateral traps • {counters.quarantine_drops} quarantine</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(244, 63, 94, 0.12)', color: '#fb7185' }}>
-            <ShieldAlert size={18} />
-          </div>
-        </div>
-
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Active Allowlists & Leases</div>
-            <div className="kpi-value" style={{ color: '#818cf8' }}>
-              {allowlistRules.filter(r => r.enabled).length} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>rules</span>
-=======
             <div className="kpi-icon" style={{ background: 'var(--orange-chip-bg)', color: 'var(--text-orange)' }}>
               <ShieldCheck size={18} />
->>>>>>> kaustubh
             </div>
           </div>
         </SpotlightCard>
@@ -2581,7 +2429,7 @@ function TopologyMap() {
             <div>
               <div className="kpi-label">Active Rules &amp; Passes</div>
               <div className="kpi-value" style={{ color: 'var(--text-orange-accent)' }}>
-                {allowlistRules.filter(r => r.enabled).length} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>rules</span>
+                {networkTopology?.allowlist_rules_count ?? 0} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>rules</span>
               </div>
               <div className="kpi-subtext">{(nftablesStatus?.active_leases || []).length} live user passes</div>
             </div>
@@ -2614,8 +2462,6 @@ function TopologyMap() {
         </div>
 
         {/* 5 Zone Cards Row */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '14px', position: 'relative', zIndex: 3 }}>
-=======
         {telemetryLoading && zones.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
             Loading authenticated micro-segmentation zone topology...
@@ -2629,8 +2475,7 @@ function TopologyMap() {
             No network zones returned by backend controller.
           </div>
         ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '16px', position: 'relative', zIndex: 2 }}>
->>>>>>> omkar
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '14px', position: 'relative', zIndex: 3 }}>
           {zones.map(z => {
             const Icon = z.icon;
             const isSource = sourceZone === z.id;
@@ -2859,8 +2704,7 @@ function TopologyMap() {
           {[
             { id: 'inspector', label: '1. Test & Watch Traffic' },
             { id: 'matrix', label: '2. Zone Rules (Who Can Talk)' },
-            { id: 'nftables', label: '3. Linux Firewall (nftables)' },
-            { id: 'tests', label: '4. Auto-Run Security Tests' }
+            { id: 'nftables', label: '3. Linux Firewall (nftables)' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -2872,15 +2716,6 @@ function TopologyMap() {
             </button>
           ))}
         </div>
-
-        <button
-          className="btn-primary"
-          onClick={() => { setSubTab('tests'); handleRunLateralSuite(); }}
-          disabled={runningTests}
-        >
-          <Zap size={14} />
-          <span>{runningTests ? 'Testing All 8 Attacks...' : 'Run All Security Tests (1-Click)'}</span>
-        </button>
       </div>
 
       {/* SUB-TAB 1: Packet Injector & Live Flow Table */}
@@ -2894,7 +2729,7 @@ function TopologyMap() {
               Send a sample packet to verify if the firewall allows or blocks it.
             </p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
               <div>
                 <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>From Zone</label>
                 <select
@@ -2902,7 +2737,7 @@ function TopologyMap() {
                   onChange={e => setSourceZone(e.target.value)}
                   style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
                 >
-                  {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+                  {selectableZones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
                 </select>
               </div>
               <div>
@@ -2912,40 +2747,7 @@ function TopologyMap() {
                   onChange={e => setDestZone(e.target.value)}
                   style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
                 >
-                  {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
-              <div>
-                <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Target Port</label>
-                <select
-                  value={targetPort}
-                  onChange={e => setTargetPort(parseInt(e.target.value, 10))}
-                  style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
-                >
-                  <option value={443}>443 (Secure Web)</option>
-                  <option value={8090}>8090 (ZTNA API)</option>
-                  <option value={5432}>5432 (Database Port)</option>
-                  <option value={22}>22 (SSH Remote)</option>
-                  <option value={445}>445 (File Share SMB)</option>
-                  <option value={3389}>3389 (Remote Desktop)</option>
-                  <option value={80}>80 (Public Web)</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>User Role</label>
-                <select
-                  value={userRole}
-                  onChange={e => setUserRole(e.target.value)}
-                  style={{ width: '100%', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px', borderRadius: '8px', fontSize: '0.78rem' }}
-                >
-                  <option value="ADMIN">Admin</option>
-                  <option value="FINANCE">Finance Team</option>
-                  <option value="HR">HR Team</option>
-                  <option value="EMPLOYEE">Employee</option>
-                  <option value="GUEST">Guest</option>
+                  {selectableZones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
                 </select>
               </div>
             </div>
@@ -2959,21 +2761,29 @@ function TopologyMap() {
                   onChange={e => setAttachToken(e.target.checked)}
                 />
                 <label htmlFor="tokenToggle" style={{ fontSize: '0.78rem', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 600 }}>
-                  Include Valid User Security Token
+                  Attach Simulated ZTNA Token
                 </label>
               </div>
               {attachToken && (
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '4px' }}>
-                    <span>User Trust Score</span>
-                    <span className="font-mono" style={{ color: trustScore >= 80 ? 'var(--text-safe)' : 'var(--text-orange-accent)', fontWeight: 700 }}>{trustScore}/100</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '6px' }}>
+                    <span>Simulated Trust (0–100)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="1"
+                      value={trustScoreInput}
+                      onChange={e => setTrustScoreInput(e.target.value)}
+                      style={{ width: '74px', padding: '3px 7px', background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '4px', fontSize: '0.76rem' }}
+                    />
                   </div>
                   <input
                     type="range"
                     min="0"
                     max="100"
-                    value={trustScore}
-                    onChange={e => setTrustScore(parseInt(e.target.value, 10))}
+                    value={Math.min(100, Math.max(0, Number(trustScoreInput) || 0))}
+                    onChange={e => setTrustScoreInput(e.target.value)}
                     style={{ width: '100%', accentColor: 'var(--orange-primary)' }}
                   />
                 </div>
@@ -2997,7 +2807,6 @@ function TopologyMap() {
                 onClick={() => {
                   setSourceZone('USER_CORPORATE');
                   setDestZone('FINANCE_ZONE');
-                  setTargetPort(5432);
                   setAttachToken(false);
                 }}
               >
@@ -3009,22 +2818,47 @@ function TopologyMap() {
                 onClick={() => {
                   setSourceZone('USER_CORPORATE');
                   setDestZone('FINANCE_ZONE');
-                  setTargetPort(443);
-                  setUserRole('FINANCE');
-                  setTrustScore(92);
+                  setTrustScoreInput('92');
                   setAttachToken(true);
                 }}
               >
                 Try Valid Finance
               </button>
             </div>
+
+            {flowError && (
+              <div style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', background: 'var(--danger-chip-bg)', border: '1px solid var(--danger-chip-border)', color: 'var(--text-danger)', fontSize: '0.75rem' }}>
+                {flowError}
+              </div>
+            )}
+
+            {lastFlowResult && !flowError && (
+              <div style={{ marginTop: '10px', padding: '9px 10px', borderRadius: '6px', background: 'var(--bg-inset)', border: '1px solid var(--border-active)', fontSize: '0.74rem', lineHeight: 1.4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <strong style={{ color: 'var(--text-strong)' }}>Backend Gateway Decision:</strong>
+                  <span className={lastFlowResult.allowed ? 'badge badge-allow' : 'badge badge-deny'} style={{ fontSize: '0.64rem' }}>
+                    {lastFlowResult.action || (lastFlowResult.allowed ? 'FORWARDED' : 'BLOCKED')}
+                  </span>
+                </div>
+                <div style={{ color: 'var(--text-muted)' }}>{lastFlowResult.reason}</div>
+              </div>
+            )}
+
+            <p style={{ fontSize: '0.71rem', color: 'var(--text-dim)', marginTop: '10px', textAlign: 'center' }}>
+              Tests simulated packet routing (POL-SIM-002); caller authorization source zone is verified server-side.
+            </p>
           </SpotlightCard>
 
           <div className="glass-card">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-              <h4 style={{ fontSize: '0.94rem', fontWeight: 700, color: 'var(--text-strong)' }}>
-                Live Network Traffic Log (Permitted &amp; Blocked)
-              </h4>
+              <div>
+                <h4 style={{ fontSize: '0.94rem', fontWeight: 700, color: 'var(--text-strong)' }}>
+                  Live Network Traffic Log (Permitted &amp; Blocked)
+                </h4>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+                  {trafficFlows.length} Displayed • {networkTopology?.total_flows_inspected ?? trafficFlows.length} Total • {networkTopology?.blocked_lateral_attempts ?? 0} Blocked
+                </span>
+              </div>
               <div className="filter-tabs">
                 {[
                   { id: 'ALL', label: `All (${trafficFlows.length})` },
@@ -3055,7 +2889,19 @@ function TopologyMap() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredFlows.length === 0 ? (
+                  {telemetryLoading && trafficFlows.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
+                        Loading authenticated network flow telemetry...
+                      </td>
+                    </tr>
+                  ) : endpointErrors?.network_flows && trafficFlows.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
+                        {endpointErrors.network_flows}
+                      </td>
+                    </tr>
+                  ) : filteredFlows.length === 0 ? (
                     <tr>
                       <td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-dim)' }}>
                         No traffic logged yet — click "Send Test Packet" on the left to watch live firewall decisions.
@@ -3110,12 +2956,14 @@ function TopologyMap() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
                 <h4 style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-strong)' }}>5×5 Zone Connection Matrix (Who Can Talk to Whom)</h4>
-                <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>Click any box to test that exact connection path.</p>
+                <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+                  Click any box to test that exact connection path • {networkTopology?.allowlist_rules_count ?? 0} backend allowlist rules active.
+                </p>
               </div>
               <span className="badge badge-deny"><Lock size={11} /> Blocked Everywhere Else By Default</span>
             </div>
 
-            {zoneMatrix && (
+            {zoneMatrix ? (
               <div style={{ overflowX: 'auto' }}>
                 <table className="ztna-table">
                   <thead>
@@ -3168,77 +3016,11 @@ function TopologyMap() {
                   </tbody>
                 </table>
               </div>
-            )}
-          </div>
-
-          <div className="glass-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-              <div>
-                <h4 style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-strong)' }}>Allowed Traffic Rules (Allowlist)</h4>
-                <span style={{ fontSize: '0.73rem', color: 'var(--text-dim)' }}>Only connections listed here are allowed between zones</span>
+            ) : (
+              <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
+                Zone matrix data unavailable.
               </div>
-              <button className="btn-primary" onClick={() => setShowAllowlistModal(true)}>
-                <Plus size={14} /> <span>Add Allowed Path</span>
-              </button>
-            </div>
-
-            <div style={{ overflowX: 'auto' }}>
-              <table className="ztna-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Rule Name</th>
-                    <th>From → To</th>
-                    <th>Allowed Ports</th>
-                    <th>Trust &amp; Token</th>
-                    <th>Roles</th>
-                    <th>Controls</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {allowlistRules.map(rule => (
-                    <tr key={rule.id} style={{ opacity: rule.enabled ? 1 : 0.52 }}>
-                      <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange)' }}>{rule.id}</td>
-                      <td style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{rule.name}</td>
-                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>
-                        {rule.source_zone} → <span style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>{rule.dest_zone}</span>
-                      </td>
-                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>
-                        {rule.protocol}:{(rule.ports || []).join(',')}
-                      </td>
-                      <td style={{ fontSize: '0.74rem' }}>
-                        <span style={{ color: 'var(--text-safe)', fontWeight: 700 }}>≥ {rule.min_trust}</span> • {rule.requires_ztna_token ? 'Token Req' : 'Public'}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                          {(rule.allowed_roles || []).map(r => (
-                            <span key={r} style={{ fontSize: '0.66rem', padding: '1px 6px', background: 'var(--orange-chip-bg)', borderRadius: '4px', color: 'var(--text-orange-strong)', fontWeight: 600 }}>{r}</span>
-                          ))}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          <button
-                            className="btn-secondary"
-                            style={{ padding: '4px 8px', fontSize: '0.7rem' }}
-                            onClick={() => handleToggleRule(rule.id)}
-                          >
-                            {rule.enabled ? 'Disable' : 'Enable'}
-                          </button>
-                          <button
-                            className="btn-danger"
-                            style={{ padding: '4px 8px', fontSize: '0.7rem' }}
-                            onClick={() => handleDeleteRule(rule.id)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -3291,17 +3073,7 @@ function TopologyMap() {
                 </h4>
                 <span className="badge badge-deny">{(nftablesStatus?.quarantined_ips || []).length} Blocked</span>
               </div>
-              <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-                <input
-                  type="text"
-                  placeholder="Block IP address e.g. 10.0.2.199"
-                  value={quarantineIpInput}
-                  onChange={e => setQuarantineIpInput(e.target.value)}
-                  style={{ flex: 1, background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', padding: '8px 10px', borderRadius: '8px', fontSize: '0.78rem', fontFamily: 'var(--font-mono)' }}
-                />
-                <button className="btn-danger" onClick={handleQuarantineIp}>Block IP</button>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
                 {(nftablesStatus?.quarantined_ips || []).length === 0 ? (
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-dim)', textAlign: 'center', padding: '12px' }}>No IPs currently blocked.</div>
                 ) : (
@@ -3347,304 +3119,6 @@ function TopologyMap() {
         </div>
       )}
 
-<<<<<<< HEAD
-      {/* SUB-TAB 4: Automated 8-Vector Lateral Movement Test Suite */}
-      {subTab === 'tests' && (
-        <div className="glass-card tab-animate">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-            <div>
-              <h4 style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--text-strong)' }}>
-                Automated Firewall &amp; Attack Defense Test Suite
-              </h4>
-              <p style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
-                Automatically tests 8 common cyberattacks (database break-in, SSH/SMB scanning, stolen tokens, wrong role) to prove the zones stay locked.
-              </p>
-            </div>
-            {testSuiteReport && (
-              <span className={`badge ${testSuiteReport.all_passed ? 'badge-allow' : 'badge-deny'}`} style={{ fontSize: '0.8rem', padding: '6px 12px' }}>
-                <CheckCircle2 size={14} /> {testSuiteReport.passed} / {testSuiteReport.total_tests} PASSED
-              </span>
-            )}
-          </div>
-
-          {!testSuiteReport ? (
-            <div style={{ textAlign: 'center', padding: '44px 20px', color: 'var(--text-dim)' }}>
-              <ShieldCheck size={42} color="var(--orange-primary)" style={{ marginBottom: '12px', opacity: 0.9 }} />
-              <p style={{ marginBottom: '14px', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
-                Click the button below to automatically test all 8 security scenarios.
-              </p>
-              <button className="btn-primary" onClick={handleRunLateralSuite} disabled={runningTests}>
-                <Play size={14} /> <span>{runningTests ? 'Running Tests...' : 'Run All 8 Security Tests'}</span>
-              </button>
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="ztna-table">
-                <thead>
-=======
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '22px' }}>
-        <div className="glass-card">
-          <h4 style={{ fontSize: '0.95rem', fontWeight: 700, color: '#fff', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Play size={16} color="#06b6d4" /> Test Micro-Segment Packet
-          </h4>
-
-          <div style={{ marginBottom: '12px' }}>
-            <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Source Zone</label>
-            <select 
-              value={sourceZone} 
-              onChange={e => setSourceZone(e.target.value)}
-              style={{
-                width: '100%',
-                background: '#090d16',
-                border: '1px solid var(--border-subtle)',
-                color: '#fff',
-                padding: '8px 10px',
-                borderRadius: '6px',
-                fontSize: '0.82rem'
-              }}
-            >
-              {selectableZones.map(z => (
-                <option key={z.id} value={z.id}>{z.name}{z.subnet ? ` (${z.subnet})` : ''}</option>
-              ))}
-            </select>
-          </div>
-
-          <div style={{ marginBottom: '14px' }}>
-            <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Target Zone</label>
-            <select 
-              value={destZone} 
-              onChange={e => setDestZone(e.target.value)}
-              style={{
-                width: '100%',
-                background: '#090d16',
-                border: '1px solid var(--border-subtle)',
-                color: '#fff',
-                padding: '8px 10px',
-                borderRadius: '6px',
-                fontSize: '0.82rem'
-              }}
-            >
-              {selectableZones.map(z => (
-                <option key={z.id} value={z.id}>{z.name}{z.subnet ? ` (${z.subnet})` : ''}</option>
-              ))}
-            </select>
-          </div>
-
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            marginBottom: '16px',
-            padding: '10px',
-            background: 'rgba(0,0,0,0.2)',
-            borderRadius: '6px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <input
-                type="checkbox"
-                id="tokenToggle"
-                checked={attachToken}
-                onChange={e => setAttachToken(e.target.checked)}
-              />
-              <label htmlFor="tokenToggle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                Attach Simulated ZTNA Token
-              </label>
-            </div>
-            {attachToken && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                <label style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>Simulated Trust (0–100)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="1"
-                  value={trustScoreInput}
-                  onChange={e => setTrustScoreInput(e.target.value)}
-                  style={{ width: '80px', padding: '4px 8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '4px', fontSize: '0.78rem' }}
-                />
-              </div>
-            )}
-          </div>
-
-          <button 
-            className="btn-primary" 
-            onClick={handleTestFlow}
-            disabled={simulating}
-            style={{ width: '100%', justifyContent: 'center' }}
-          >
-            {simulating ? 'Evaluating...' : 'Transmit Inter-Zone Packet'}
-          </button>
-
-          {flowError && (
-            <div style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.35)', color: '#fda4af', fontSize: '0.75rem' }}>
-              {flowError}
-            </div>
-          )}
-
-          {lastFlowResult && !flowError && (
-            <div style={{ marginTop: '10px', padding: '9px 10px', borderRadius: '6px', background: 'rgba(6, 182, 212, 0.08)', border: '1px solid rgba(6, 182, 212, 0.3)', fontSize: '0.74rem', lineHeight: 1.4 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <strong style={{ color: '#fff' }}>Backend Gateway Decision:</strong>
-                <span className={lastFlowResult.allowed ? 'badge badge-allow' : 'badge badge-deny'} style={{ fontSize: '0.64rem' }}>
-                  {lastFlowResult.action || (lastFlowResult.allowed ? 'FORWARDED' : 'BLOCKED')}
-                </span>
-              </div>
-              <div style={{ color: 'var(--text-muted)' }}>{lastFlowResult.reason}</div>
-            </div>
-          )}
-          
-          <p style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: '10px', textAlign: 'center' }}>
-            Tests simulated packet routing (POL-SIM-002); caller authorization source zone is verified server-side.
-          </p>
-        </div>
-
-        <div className="glass-card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-            <h4 style={{ fontSize: '0.95rem', fontWeight: 700, color: '#fff' }}>
-              Real-Time Inter-Zone Traffic Flow Inspector
-            </h4>
-            <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-              {trafficFlows.length} Displayed • {networkTopology?.total_flows_inspected ?? trafficFlows.length} Total • {networkTopology?.blocked_lateral_attempts ?? 0} Blocked
-            </span>
-          </div>
-
-          <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
-            <table className="ztna-table">
-              <thead>
-                <tr>
-                  <th>Timestamp</th>
-                  <th>Source → Target Zone</th>
-                  <th>Target Port</th>
-                  <th>Gateway Action</th>
-                  <th>Enforcement Rationale</th>
-                </tr>
-              </thead>
-              <tbody>
-                {telemetryLoading && trafficFlows.length === 0 ? (
-                  <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-dim)' }}>
-                      Loading authenticated network flow telemetry...
-                    </td>
-                  </tr>
-                ) : endpointErrors?.network_flows && trafficFlows.length === 0 ? (
-                  <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: '#fcd34d', fontSize: '0.78rem' }}>
-                      {endpointErrors.network_flows}
-                    </td>
-                  </tr>
-                ) : trafficFlows.length === 0 ? (
->>>>>>> omkar
-                  <tr>
-                    <th>Test #</th>
-                    <th>Scenario Tested</th>
-                    <th>Expected</th>
-                    <th>Firewall Result</th>
-                    <th>Rule / Log Tag</th>
-                    <th>Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {testSuiteReport.results.map(r => (
-                    <tr key={r.test_id} className="row-animate-in">
-                      <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange-accent)' }}>{r.test_id}</td>
-                      <td style={{ color: 'var(--text-strong)', fontWeight: 500 }}>{r.name}</td>
-                      <td>
-                        <span className={`badge ${r.expected_allowed ? 'badge-allow' : 'badge-deny'}`}>
-                          {r.expected_allowed ? 'ALLOW' : 'BLOCK'}
-                        </span>
-                      </td>
-                      <td className="font-mono" style={{ fontSize: '0.74rem' }}>{r.action}</td>
-                      <td className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{r.rule_id} • {r.nft_prefix}</td>
-                      <td>
-                        <span className={`badge ${r.passed ? 'badge-allow' : 'badge-deny'}`}>
-                          {r.passed ? 'PASS' : 'FAIL'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Add Allowlist Rule Modal */}
-      {showAllowlistModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'var(--bg-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <div className="glass-card tab-animate" style={{ width: '480px', background: 'var(--bg-modal)', border: '1px solid var(--border-active)' }}>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '14px' }}>
-              Add Allowed Connection Between Zones
-            </h3>
-            <form onSubmit={handleAddAllowlistRule} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Rule Name</label>
-                <input
-                  type="text"
-                  value={newRule.name}
-                  onChange={e => setNewRule({ ...newRule, name: e.target.value })}
-                  style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
-                />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <div>
-                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>From Zone</label>
-                  <select
-                    value={newRule.source_zone}
-                    onChange={e => setNewRule({ ...newRule, source_zone: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
-                  >
-                    {zones.map(z => <option key={z.id} value={z.id}>{z.id}</option>)}
-                    <option value="*">* (Any)</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>To Zone</label>
-                  <select
-                    value={newRule.dest_zone}
-                    onChange={e => setNewRule({ ...newRule, dest_zone: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
-                  >
-                    {zones.map(z => <option key={z.id} value={z.id}>{z.id}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <div>
-                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Ports (comma separated)</label>
-                  <input
-                    type="text"
-                    value={newRule.ports}
-                    onChange={e => setNewRule({ ...newRule, ports: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.74rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Minimum Trust Score</label>
-                  <input
-                    type="number"
-                    value={newRule.min_trust}
-                    onChange={e => setNewRule({ ...newRule, min_trust: parseInt(e.target.value, 10) || 0 })}
-                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
-                  />
-                </div>
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                <input
-                  type="checkbox"
-                  checked={newRule.requires_ztna_token}
-                  onChange={e => setNewRule({ ...newRule, requires_ztna_token: e.target.checked })}
-                />
-                Require Verified User Token (Zero Trust)
-              </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="btn-secondary" onClick={() => setShowAllowlistModal(false)}>Cancel</button>
-                <button type="submit" className="btn-primary">Save Rule</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -3695,17 +3169,11 @@ function ContinuousAuthMonitor() {
           session_id: authSession.sessionId,
         }),
       });
-<<<<<<< HEAD
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.access_token) {
         updateAuthToken(data.access_token, data.session_status, data.elevated_trust_score ?? data.trust_score);
         setMfaCode('');
-        setMfaSuccessMsg(`Verified! Trust elevated to ${data.elevated_trust_score}`);
-=======
-      const data = await res.json();
-      if (res.ok) {
         setMfaSuccessMsg(`Verified! Trust score raised to ${data.elevated_trust_score}`);
->>>>>>> kaustubh
         await refreshData();
         setTimeout(() => setMfaSuccessMsg(''), 4000);
       } else {
@@ -3787,13 +3255,8 @@ function ContinuousAuthMonitor() {
                         }}
                       >
                         <td>
-<<<<<<< HEAD
-                          <div style={{ fontWeight: 600, color: '#fff' }}>{sess.username}</div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{sess.role} • {sess.status || 'UNKNOWN'}</div>
-=======
                           <div style={{ fontWeight: 600, color: 'var(--text-strong)' }}>{sess.username}</div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{sess.role}</div>
->>>>>>> kaustubh
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{sess.role} • {sess.status || 'UNKNOWN'}</div>
                         </td>
                         <td className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                           {sess.device_id}
@@ -3870,46 +3333,30 @@ function ContinuousAuthMonitor() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
-<<<<<<< HEAD
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '8px 11px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Device Posture Status</span>
-                  <span style={{ color: currentSelected.posture_status === 'COMPLIANT' ? '#34d399' : '#fbbf24', fontWeight: 600 }}>
+                  <span style={{ color: currentSelected.posture_status === 'COMPLIANT' ? 'var(--text-safe)' : 'var(--text-orange-accent)', fontWeight: 600 }}>
                     {currentSelected.posture_status || 'UNAVAILABLE'}
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '8px 11px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Session Lifecycle Status</span>
-                  <span className="font-mono" style={{ color: currentSelected.status === 'ACTIVE' ? '#34d399' : '#fbbf24', fontWeight: 600 }}>
+                  <span className="font-mono" style={{ color: currentSelected.status === 'ACTIVE' ? 'var(--text-safe)' : 'var(--text-orange-accent)', fontWeight: 600 }}>
                     {currentSelected.status || 'UNKNOWN'}
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '8px 11px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Source Zone &amp; IP</span>
-                  <span className="font-mono" style={{ color: 'var(--text-cyan)', fontWeight: 600 }}>
+                  <span className="font-mono" style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>
                     {currentSelected.source_zone || 'UNKNOWN'} ({currentSelected.source_ip || 'N/A'})
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '8px 11px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Last Verified Activity</span>
-                  <span className="font-mono" style={{ color: 'var(--text-main)', fontWeight: 600 }}>
+                  <span className="font-mono" style={{ color: 'var(--text-strong)', fontWeight: 600 }}>
                     {currentSelected.last_activity ? new Date(currentSelected.last_activity * 1000).toLocaleTimeString() : 'N/A'}
                   </span>
                 </div>
-=======
-                {[
-                  { label: 'Hard Drive Encryption (BitLocker)', val: 'Enabled' },
-                  { label: 'Antivirus & Threat Protection', val: 'Running' },
-                  { label: 'Personal Device Firewall', val: 'Active' },
-                  { label: 'Company Managed Device (MDM)', val: 'Registered' }
-                ].map(item => (
-                  <div key={item.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', padding: '8px 11px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>{item.label}</span>
-                    <span style={{ color: 'var(--text-safe)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <CheckCircle2 size={13} /> {item.val}
-                    </span>
-                  </div>
-                ))}
->>>>>>> kaustubh
               </div>
 
               <div style={{
@@ -3921,35 +3368,8 @@ function ContinuousAuthMonitor() {
                 <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <Key size={14} color="var(--text-orange-accent)" /> Re-Verify with MFA Code
                 </div>
-<<<<<<< HEAD
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '10px' }}>
-                  Re-elevate trust score for your own active session.
-=======
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '10px' }}>
-                  Boosts trust score back up so the user can access sensitive Finance &amp; Admin tools.
-                </div>
-                
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input 
-                    type="text" 
-                    placeholder="Enter code: 123456" 
-                    value={mfaCode}
-                    onChange={e => setMfaCode(e.target.value)}
-                    style={{
-                      flex: 1,
-                      background: 'var(--bg-surface-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '8px',
-                      padding: '8px 10px',
-                      color: 'var(--text-strong)',
-                      fontSize: '0.82rem',
-                      fontFamily: 'var(--font-mono)'
-                    }}
-                  />
-                  <button className="btn-primary" onClick={handleVerifyMfa}>
-                    Verify Code
-                  </button>
->>>>>>> kaustubh
+                  Re-elevate trust score for your own active session.
                 </div>
 
                 {isOwnSession ? (
@@ -4153,46 +3573,27 @@ function SimulatorConsole() {
         })}
       </div>
 
-<<<<<<< HEAD
       {lastScenarioResult && (() => {
         const isError = lastScenarioResult.status === 'error';
         return (
-        <div className="glass-card" style={{
-          background: 'rgba(9, 13, 22, 0.95)',
-          border: isError ? '1px solid rgba(244, 63, 94, 0.45)' : '1px solid var(--border-active)',
-          padding: '20px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: isError ? '#fda4af' : 'var(--text-cyan)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <TerminalIcon size={16} /> {isError ? 'Simulation Execution Rejected' : 'Live Simulation Execution Output'}
-            </span>
-            <span className={isError ? 'badge badge-deny' : 'badge badge-compliant'}>
-              {isError ? (lastScenarioResult.simulator_disabled ? 'Simulator Disabled (403)' : `Denied (${lastScenarioResult.status_code || 'Error'})`) : 'Telemetry Dispatched'}
-            </span>
-=======
-      {lastScenarioResult && (
         <div className="glass-card tab-animate" style={{
           background: 'var(--bg-inset)',
-          border: '1px solid var(--border-active)',
+          border: isError ? '1px solid var(--danger-chip-border)' : '1px solid var(--border-active)',
           padding: '20px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-orange-accent)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <TerminalIcon size={16} /> Result Output
+            <span style={{ fontSize: '0.84rem', fontWeight: 700, color: isError ? 'var(--text-danger)' : 'var(--text-orange-accent)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <TerminalIcon size={16} /> {isError ? 'Simulation Execution Rejected' : 'Live Simulation Execution Output'}
             </span>
-            <span className="badge badge-orange">Completed</span>
->>>>>>> kaustubh
+            <span className={isError ? 'badge badge-deny' : 'badge badge-orange'}>
+              {isError ? (lastScenarioResult.simulator_disabled ? 'Simulator Disabled (403)' : `Denied (${lastScenarioResult.status_code || 'Error'})`) : 'Completed'}
+            </span>
           </div>
 
           <pre className="font-mono" style={{
             fontSize: '0.78rem',
-<<<<<<< HEAD
-            color: isError ? '#fda4af' : '#34d399',
-            background: 'rgba(0,0,0,0.4)',
-=======
-            color: 'var(--text-code)',
+            color: isError ? 'var(--text-danger)' : 'var(--text-code)',
             background: 'var(--bg-code)',
->>>>>>> kaustubh
             padding: '14px',
             borderRadius: '8px',
             border: '1px solid var(--border-subtle)',
@@ -4354,12 +3755,7 @@ function PolicyRulesEditor() {
           Zero Trust Access Rules (Who Can Open What)
         </h3>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-<<<<<<< HEAD
-          Zero Trust replaces perimeter firewalls with fine-grained software policies. 
-          Mandatory system policies are immutable/locked against deletion or weakening; custom policies require ADMIN trust ≥ 90 (POL-ADM-001 / POL-ADM-002).
-=======
-          Everything is locked by default. Each protected page or API checks the user's role, healthy laptop status, MFA check, and minimum Trust Score.
->>>>>>> kaustubh
+          Everything is locked by default. Mandatory system policies are immutable against deletion or weakening; custom rules require ADMIN trust ≥ 90 (POL-ADM-001 / POL-ADM-002).
         </p>
       </div>
 
@@ -4395,16 +3791,10 @@ function PolicyRulesEditor() {
                 <th>Protected Resource</th>
                 <th>Network Zone</th>
                 <th>Sensitivity</th>
-<<<<<<< HEAD
-                <th>Min Trust Score</th>
-                <th>Required Roles</th>
-                <th>Posture &amp; MFA</th>
-                <th>Governance</th>
-=======
                 <th>Min Trust</th>
                 <th>Allowed Roles</th>
                 <th>Device &amp; MFA</th>
->>>>>>> kaustubh
+                <th>Governance</th>
               </tr>
             </thead>
             <tbody>
@@ -4423,23 +3813,18 @@ function PolicyRulesEditor() {
               ) : (
                 policies.map(p => (
                 <tr key={p.id}>
-<<<<<<< HEAD
-                  <td className="font-mono" style={{ fontWeight: 700, color: '#38bdf8' }}>
+                  <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange)' }}>
                     {p.id}
                     {p.effect === 'DENY' && (
                       <span className="badge badge-deny" style={{ marginLeft: '6px', fontSize: '0.6rem', padding: '1px 5px' }}>DENY</span>
                     )}
                   </td>
-                  <td className="font-mono" style={{ fontSize: '0.78rem', color: '#fff' }}>
+                  <td className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--text-strong)' }}>
                     <div>{p.resource}</div>
                     {Array.isArray(p.allowed_actions) && (
                       <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>{p.allowed_actions.join(', ')}</div>
                     )}
                   </td>
-=======
-                  <td className="font-mono" style={{ fontWeight: 700, color: 'var(--text-orange)' }}>{p.id}</td>
-                  <td className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--text-strong)' }}>{p.resource}</td>
->>>>>>> kaustubh
                   <td>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-orange-accent)', fontWeight: 600 }}>
                       {p.zone}
@@ -4462,13 +3847,8 @@ function PolicyRulesEditor() {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-<<<<<<< HEAD
                       {(p.required_roles || []).map(r => (
-                        <span key={r} style={{ fontSize: '0.68rem', padding: '1px 6px', background: 'rgba(255,255,255,0.06)', borderRadius: '4px', color: 'var(--text-main)' }}>
-=======
-                      {p.required_roles.map(r => (
                         <span key={r} style={{ fontSize: '0.68rem', padding: '1px 6px', background: 'var(--orange-chip-bg)', borderRadius: '4px', color: 'var(--text-orange-strong)', fontWeight: 600 }}>
->>>>>>> kaustubh
                           {r}
                         </span>
                       ))}
@@ -4533,15 +3913,9 @@ function PolicyRulesEditor() {
           justifyContent: 'center',
           zIndex: 100
         }}>
-<<<<<<< HEAD
-          <div className="glass-card" style={{ width: '540px', maxWidth: '94vw', maxHeight: '90vh', overflowY: 'auto', background: '#0f141f', border: '1px solid var(--border-active)' }}>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', marginBottom: '14px' }}>
-              {modalMode === 'edit' ? `Edit Custom Policy (${policyForm.id})` : 'Add Zero Trust ABAC Policy'}
-=======
-          <div className="glass-card tab-animate" style={{ width: '480px', background: 'var(--bg-modal)', border: '1px solid var(--border-active)' }}>
+          <div className="glass-card tab-animate" style={{ width: '540px', maxWidth: '94vw', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-modal)', border: '1px solid var(--border-active)' }}>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '14px' }}>
-              Create Access Rule
->>>>>>> kaustubh
+              {modalMode === 'edit' ? `Edit Custom Rule (${policyForm.id})` : 'Create Access Rule'}
             </h3>
             <form onSubmit={handleSubmitPolicy} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -4570,22 +3944,13 @@ function PolicyRulesEditor() {
               </div>
 
               <div>
-<<<<<<< HEAD
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Resource URI (/api/...)</label>
+                <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Resource Path (/api/...)</label>
                 <input 
                   type="text" 
                   value={policyForm.resource}
                   onChange={e => setPolicyForm({ ...policyForm, resource: e.target.value })}
-                  style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
-                  required
-=======
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Resource Path</label>
-                <input 
-                  type="text" 
-                  value={newPolicy.resource} 
-                  onChange={e => setNewPolicy({ ...newPolicy, resource: e.target.value })}
                   style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
->>>>>>> kaustubh
+                  required
                 />
               </div>
 
@@ -4593,15 +3958,9 @@ function PolicyRulesEditor() {
                 <div>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Zone</label>
                   <select 
-<<<<<<< HEAD
                     value={policyForm.zone}
                     onChange={e => setPolicyForm({ ...policyForm, zone: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
-=======
-                    value={newPolicy.zone} 
-                    onChange={e => setNewPolicy({ ...newPolicy, zone: e.target.value })}
                     style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
->>>>>>> kaustubh
                   >
                     {SUPPORTED_NETWORK_ZONES.map(z => (
                       <option key={z} value={z}>{z}</option>
@@ -4610,12 +3969,11 @@ function PolicyRulesEditor() {
                 </div>
 
                 <div>
-<<<<<<< HEAD
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Sensitivity</label>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Sensitivity</label>
                   <select
                     value={policyForm.sensitivity}
                     onChange={e => setPolicyForm({ ...policyForm, sensitivity: e.target.value })}
-                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
+                    style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
                   >
                     {SUPPORTED_POLICY_SENSITIVITIES.map(s => (
                       <option key={s} value={s}>{s}</option>
@@ -4624,23 +3982,15 @@ function PolicyRulesEditor() {
                 </div>
 
                 <div>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'block', marginBottom: '4px' }}>Min Trust (0–100)</label>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Min Trust (0–100)</label>
                   <input 
                     type="number" 
                     min={0}
                     max={100}
                     value={policyForm.min_trust}
                     onChange={e => setPolicyForm({ ...policyForm, min_trust: e.target.value === '' ? '' : Number(e.target.value) })}
-                    style={{ width: '100%', padding: '8px', background: '#07090e', border: '1px solid var(--border-subtle)', color: '#fff', borderRadius: '6px' }}
-                    required
-=======
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-orange-accent)', display: 'block', marginBottom: '4px', fontWeight: 600 }}>Min Trust Score</label>
-                  <input 
-                    type="number" 
-                    value={newPolicy.min_trust} 
-                    onChange={e => setNewPolicy({ ...newPolicy, min_trust: parseInt(e.target.value) })}
                     style={{ width: '100%', padding: '8px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', color: 'var(--text-strong)', borderRadius: '8px' }}
->>>>>>> kaustubh
+                    required
                   />
                 </div>
               </div>
@@ -4716,13 +4066,8 @@ function PolicyRulesEditor() {
                 <button type="button" className="btn-secondary" onClick={() => setModalMode(null)} disabled={submittingPolicy}>
                   Cancel
                 </button>
-<<<<<<< HEAD
                 <button type="submit" className="btn-primary" disabled={submittingPolicy}>
-                  {submittingPolicy ? 'Submitting...' : modalMode === 'edit' ? 'Save Policy Changes' : 'Deploy Policy'}
-=======
-                <button type="submit" className="btn-primary">
-                  Save Rule
->>>>>>> kaustubh
+                  {submittingPolicy ? 'Submitting...' : modalMode === 'edit' ? 'Save Rule Changes' : 'Save Rule'}
                 </button>
               </div>
             </form>
@@ -4860,27 +4205,18 @@ function SecurityReports() {
     <div style={{ padding: '24px 28px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '22px' }}>
         <div>
-<<<<<<< HEAD
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#fff' }}>
-            NIST SP 800-207 Zero Trust Security &amp; Performance Audit
+          <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-strong)' }}>
+            NIST SP 800-207 Zero Trust Security Scorecard
           </h3>
           {report ? (
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              Report ID: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{report.report_id}</span> • Generated: {report.generated_at}
+              Report ID: <span className="font-mono" style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>{report.report_id}</span> • Generated: {report.generated_at}
             </p>
           ) : (
             <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
               Authenticated report unavailable (requires POL-REP-001, trust ≥ 85).
             </p>
           )}
-=======
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-strong)' }}>
-            NIST SP 800-207 Zero Trust Security Scorecard
-          </h3>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Report ID: <span className="font-mono" style={{ color: 'var(--text-orange-accent)', fontWeight: 600 }}>{report?.report_id}</span> • Generated: {report?.generated_at}
-          </p>
->>>>>>> kaustubh
         </div>
 
         <div style={{ display: 'flex', gap: '10px' }}>
@@ -4941,35 +4277,20 @@ function SecurityReports() {
       ) : (
       <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '18px', marginBottom: '24px' }}>
-<<<<<<< HEAD
-        <div className="glass-card kpi-card" style={{ display: 'flex', alignItems: 'center', gap: '18px', justifyContent: 'flex-start' }}>
-          <CircularGauge
-            value={report?.overall_compliance_percentage || 99}
-            size={76}
-            stroke={7}
-            color="#10b981"
-            label={`${report?.overall_compliance_percentage || 99}%`}
-          />
-          <div>
-            <div className="kpi-label">NIST SP 800-207 Score</div>
-            <div className="kpi-value" style={{ color: '#34d399' }}>{report.overall_compliance_percentage}%</div>
-            <div className="kpi-subtext" style={{ color: 'var(--text-emerald)' }}>{report.overall_rating || 'Backend Verified'}</div>
-=======
         <SpotlightCard className="kpi-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
             <CircularGauge
-              value={report?.overall_compliance_percentage || 99}
+              value={report.overall_compliance_percentage}
               size={76}
               stroke={7}
               color="var(--orange-primary)"
-              label={`${report?.overall_compliance_percentage || 99}%`}
+              label={`${report.overall_compliance_percentage}%`}
             />
             <div>
               <div className="kpi-label">Compliance Score</div>
-              <div className="kpi-value" style={{ color: 'var(--text-orange-accent)', fontSize: '1.3rem' }}>{report?.overall_rating}</div>
-              <div className="kpi-subtext" style={{ color: 'var(--text-safe)' }}>Industry Standard Met</div>
+              <div className="kpi-value" style={{ color: 'var(--text-orange-accent)', fontSize: '1.3rem' }}>{report.overall_compliance_percentage}%</div>
+              <div className="kpi-subtext" style={{ color: 'var(--text-safe)' }}>{report.overall_rating || 'Backend Verified'}</div>
             </div>
->>>>>>> kaustubh
           </div>
         </SpotlightCard>
 
@@ -4979,25 +4300,16 @@ function SecurityReports() {
               <Zap size={24} />
             </div>
             <div>
-              <div className="kpi-label">Check Speed</div>
-              <div className="kpi-value" style={{ color: 'var(--text-orange-accent)' }}>{report?.telemetry_summary?.avg_policy_evaluation_latency_ms} ms</div>
-              <div className="kpi-subtext">Instant decision per request</div>
+              <div className="kpi-label">PDP Evaluation Latency</div>
+              <div className="kpi-value" style={{ color: 'var(--text-orange-accent)' }}>
+                {typeof evalLatency === 'number' ? `${evalLatency} ms` : 'N/A'}
+              </div>
+              <div className="kpi-subtext">
+                {report.telemetry_summary?.total_requests_evaluated ?? 0} evaluated requests
+              </div>
             </div>
           </div>
-<<<<<<< HEAD
-          <div>
-            <div className="kpi-label">PDP Evaluation Latency</div>
-            <div className="kpi-value" style={{ color: 'var(--text-cyan)' }}>
-              {typeof evalLatency === 'number' ? `${evalLatency} ms` : 'N/A'}
-            </div>
-            <div className="kpi-subtext">
-              {report.telemetry_summary?.total_requests_evaluated ?? 0} evaluated requests
-            </div>
-          </div>
-        </div>
-=======
         </SpotlightCard>
->>>>>>> kaustubh
 
         <SpotlightCard className="kpi-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
@@ -5005,21 +4317,12 @@ function SecurityReports() {
               <ShieldCheck size={24} />
             </div>
             <div>
-              <div className="kpi-label">Rules Verified</div>
-              <div className="kpi-value" style={{ color: 'var(--text-strong)' }}>7 / 7 Principles</div>
-              <div className="kpi-subtext">All Zero Trust checks active</div>
+              <div className="kpi-label">Enforced Perimeters</div>
+              <div className="kpi-value" style={{ color: 'var(--text-strong)' }}>{tenetsList.length} Tenets</div>
+              <div className="kpi-subtext">{report.framework || 'NIST SP 800-207'}</div>
             </div>
           </div>
-<<<<<<< HEAD
-          <div>
-            <div className="kpi-label">Enforced Perimeters</div>
-            <div className="kpi-value" style={{ color: '#fff' }}>{tenetsList.length} Tenets</div>
-            <div className="kpi-subtext">{report.framework || 'NIST SP 800-207'}</div>
-          </div>
-        </div>
-=======
         </SpotlightCard>
->>>>>>> kaustubh
       </div>
 
       <div className="glass-card">
@@ -5333,45 +4636,16 @@ function DemoBankApp({ onSwitchView }) {
             <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '12px' }}>* Requires Trust Score &ge; 88, healthy laptop status, and active firewall pass.</p>
           </div>
         </div>
-<<<<<<< HEAD
-
         {/* Read-Only Zero Trust Enforcement Notice (Simulator Controls Restricted to SOC Admin) */}
-        <div style={{ width: '350px', background: 'rgba(10,15,28,0.92)', borderLeft: '1px solid var(--border-subtle)', padding: '24px', color: '#fff', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <h3 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px', color: '#38bdf8' }}>
+        <div style={{ width: '350px', background: 'var(--bg-surface)', borderLeft: '1px solid var(--border-subtle)', padding: '24px', color: 'var(--text-strong)', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <h3 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-orange-accent)' }}>
             <ShieldCheck size={18} /> Zero Trust Session Guard
           </h3>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: '1.5', margin: 0 }}>
             Continuous posture, network-zone, and trust enforcement is active on this Client Portal session.
           </p>
-          <div style={{ padding: '12px', background: 'rgba(15, 23, 42, 0.75)', border: '1px solid var(--border-subtle)', borderRadius: '8px', fontSize: '0.78rem', color: 'var(--text-dim)', lineHeight: '1.5' }}>
-            Attack scenario simulations require an authenticated <strong style={{ color: '#fff' }}>SOC Admin</strong> session with MFA verified (<span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>POL-SIM-001</span>) and cannot be triggered from Finance client sessions.
-=======
-        
-        {/* Live Threat Testing Panel */}
-        <div style={{ width: '350px', background: 'var(--bg-surface)', borderLeft: '1px solid var(--border-subtle)', padding: '24px', color: 'var(--text-strong)', display: 'flex', flexDirection: 'column' }}>
-          <h3 style={{ fontSize: '1.05rem', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-orange)' }}>
-            <Flame size={18} /> Try Simulated Attacks
-          </h3>
-          <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '20px', lineHeight: '1.45' }}>
-            Click below to simulate suspicious activity. ZTNA Sentinel &amp; the <code style={{ color: 'var(--text-orange-accent)' }}>nftables</code> firewall will block threats immediately.
-          </p>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <button className="scenario-card" onClick={() => triggerAttack('impossible_travel')} style={{ padding: '14px', background: 'var(--orange-chip-bg)', border: '1px solid var(--orange-chip-border)', borderRadius: '10px', color: 'var(--text-orange-strong)', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Test Impossible Travel</span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Simulates a sudden login from Japan 2m after US login.</span>
-            </button>
-            
-            <button className="scenario-card" onClick={() => triggerAttack('posture_degrade')} style={{ padding: '14px', background: 'var(--danger-chip-bg)', border: '1px solid var(--danger-chip-border)', borderRadius: '10px', color: 'var(--text-danger)', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Turn Off Antivirus</span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Drops device safety and kicks out the session instantly.</span>
-            </button>
-            
-            <button className="scenario-card" onClick={() => triggerAttack('lateral_attack')} style={{ padding: '14px', background: 'var(--bg-inset)', border: '1px solid var(--border-medium)', borderRadius: '10px', color: 'var(--text-orange-accent)', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Try Database Break-In</span>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Attempts direct port 5432 access without a firewall pass.</span>
-            </button>
->>>>>>> kaustubh
+          <div style={{ padding: '12px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: '1.5' }}>
+            Attack scenario simulations require an authenticated <strong style={{ color: 'var(--text-strong)' }}>SOC Admin</strong> session with MFA verified (<span style={{ fontFamily: 'monospace', color: 'var(--text-orange-accent)' }}>POL-SIM-001</span>) and cannot be triggered from Finance client sessions.
           </div>
           <button
             onClick={onSwitchView}
@@ -5388,7 +4662,6 @@ function DemoBankApp({ onSwitchView }) {
 // ==========================================
 // 5. SOC Admin Authentication Gate & App Shell
 // ==========================================
-<<<<<<< HEAD
 function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
   const { authSession, validatingAuth, authError, loginAdmin, verifyAdminMfa, logoutAdmin } = useZtna();
   const [username, setUsername] = useState('');
@@ -5588,7 +4861,7 @@ function SocAdminAuthGate({ onBackLanding, onOpenBank }) {
   );
 }
 
-function SocDashboardPortal({ activeTab, setActiveTab, onSwitchView, onBackLanding, theme, setTheme }) {
+function SocDashboardPortal({ activeTab, setActiveTab, onSwitchView, onBackLanding }) {
   const { isSocAuthenticated, endpointErrors } = useZtna();
 
   if (!isSocAuthenticated) {
@@ -5596,11 +4869,6 @@ function SocDashboardPortal({ activeTab, setActiveTab, onSwitchView, onBackLandi
   }
 
   const activeEndpointErrors = Object.entries(endpointErrors || {});
-=======
-function App() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
->>>>>>> kaustubh
 
   const renderTabContent = () => {
     switch (activeTab) {
@@ -5618,7 +4886,7 @@ function App() {
     <div className="app-container">
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
       <main className="main-content">
-        <Topbar activeTab={activeTab} onSwitchView={onSwitchView} theme={theme} setTheme={setTheme} />
+        <Topbar activeTab={activeTab} onSwitchView={onSwitchView} />
         {activeEndpointErrors.length > 0 && (
           <div style={{
             margin: '16px 28px 0 28px',
@@ -5642,14 +4910,7 @@ function App() {
   );
 }
 
-function App() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
-  const [theme, setTheme] = useState('cyan');
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+function AppContent({ activeTab, setActiveTab, viewMode, setViewMode }) {
 
   if (viewMode === 'landing') {
     return (
@@ -5757,45 +5018,36 @@ function App() {
     );
   }
 
-<<<<<<< HEAD
-  return (
-    <ZtnaProvider socActive={viewMode === 'soc'}>
-      {viewMode === 'bank' ? (
-        <DemoBankApp onSwitchView={() => setViewMode('soc')} />
-      ) : (
-        <SocDashboardPortal
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          onSwitchView={() => setViewMode('bank')}
-          onBackLanding={() => setViewMode('landing')}
-          theme={theme}
-          setTheme={setTheme}
-        />
-      )}
-    </ZtnaProvider>
-=======
   if (viewMode === 'bank') {
     return <DemoBankApp onSwitchView={() => setViewMode('soc')} />;
   }
 
   return (
-    <div className="app-container">
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
-      <main className="main-content">
-        <Topbar activeTab={activeTab} onSwitchView={() => setViewMode('bank')} />
-        <div key={activeTab} className="tab-animate">
-          {renderTabContent()}
-        </div>
-      </main>
-    </div>
->>>>>>> kaustubh
+    <SocDashboardPortal
+      activeTab={activeTab}
+      setActiveTab={setActiveTab}
+      onSwitchView={() => setViewMode('bank')}
+      onBackLanding={() => setViewMode('landing')}
+    />
+  );
+}
+
+function App() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [viewMode, setViewMode] = useState('landing'); // 'landing', 'soc', 'bank'
+
+  return (
+    <ZtnaProvider socActive={viewMode === 'soc'}>
+      <AppContent
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        viewMode={viewMode}
+        setViewMode={setViewMode}
+      />
+    </ZtnaProvider>
   );
 }
 
 // Render Root
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(
-  <ZtnaProvider>
-    <App />
-  </ZtnaProvider>
-);
+root.render(<App />);
