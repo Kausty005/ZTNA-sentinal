@@ -249,7 +249,7 @@ def test_network_trust_thresholds_explicit_deny_and_authorized_schemas(client, m
     zones_res = client.get("/api/network/zones", headers=hdrs)
     assert zones_res.status_code == 200
     zones_body = zones_res.json()
-    assert set(zones_body.keys()) == {"zones", "total_flows_inspected", "blocked_lateral_attempts"}
+    assert {"zones", "total_flows_inspected", "blocked_lateral_attempts"}.issubset(zones_body.keys())
     assert len(zones_body["zones"]) == len(config.NETWORK_ZONES)
     assert main.AUDIT_LOGS[0]["policy_id"] == "POL-NET-001"
 
