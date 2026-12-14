@@ -1,0 +1,3 @@
+# Prompt 04 — Threat summary and recent activity
+
+Complete the SOC Overview's threat and activity regions using `SOC_OVERVIEW_DEMO_DATA.json`. Add a severity distribution for Critical, High, Medium and Low alerts, with counts and percentages that reconcile to 200 total demo alerts. Add a compact recent-activity table with time, user, source IP, resource/action, decision and trust score. Style ALLOW, DENY, STEP_UP_MFA and QUARANTINE distinctly but consistently with the existing theme. Use the sample addresses and label the entire page as demo data. Keep the table responsive with sensible overflow on narrow screens. Do not add incident detail pages, live feeds, API calls or backend changes.

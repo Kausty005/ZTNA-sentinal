@@ -1,0 +1,3 @@
+# Prompt 02 — Security KPI cards
+
+Implement the five SOC overview KPI cards using `SOC_OVERVIEW_DEMO_DATA.json` as the source for illustrative values: total requests, allowed requests, blocked requests, active sessions and average trust score. Keep the values centralized in the active frontend runtime (do not blindly import the documentation JSON if the current page uses a classic Babel script). Ensure total = allowed + blocked, show the 24-hour demo window, and label all figures as illustrative. Use the existing Warm Light / Obsidian Dark tokens, compact icons, tabular numerals and restrained status accents. Do not change other pages, APIs, navigation or backend files. Verify the cards in both themes if the toggle exists.

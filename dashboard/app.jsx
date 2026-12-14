@@ -59,6 +59,9 @@ const CheckCircle2 = (props) => (
 const XCircle = (props) => (
   <IconBase {...props}><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></IconBase>
 );
+const Users = (props) => (
+  <IconBase {...props}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></IconBase>
+);
 const Clock = (props) => (
   <IconBase {...props}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></IconBase>
 );
@@ -435,276 +438,366 @@ function Topbar({ activeTab, onSwitchView }) {
   );
 }
 
-// Tab 1: SOC Live Overview
+// Centralized illustrative demo data for SOC Overview (matches docs/ai-context/SOC_OVERVIEW_DEMO_DATA.json)
+const SOC_OVERVIEW_DEMO_DATA = {
+  kpis: {
+    time_window: 'Last 24 hours (demo)',
+    total_requests: 12840,
+    allowed_requests: 12104,
+    blocked_requests: 736,
+    active_sessions: 128,
+    average_trust_score: 86.4,
+    request_allow_rate_percent: 94.27,
+    request_block_rate_percent: 5.73,
+  },
+  trust_score_history: [
+    { label: '09:00', score: 91.2 },
+    { label: '10:00', score: 90.4 },
+    { label: '11:00', score: 89.8 },
+    { label: '12:00', score: 87.6 },
+    { label: '13:00', score: 88.9 },
+    { label: '14:00', score: 86.7 },
+    { label: '15:00', score: 84.3 },
+    { label: '16:00', score: 85.8 },
+    { label: '17:00', score: 87.1 },
+    { label: '18:00', score: 86.2 },
+    { label: '19:00', score: 88.0 },
+    { label: '20:00', score: 86.4 },
+  ],
+  traffic_history: {
+    time_window: 'Selected 8-hour sample (demo)',
+    buckets: [
+      { label: '13:00', allowed: 397, blocked: 23, total: 420 },
+      { label: '14:00', allowed: 451, blocked: 29, total: 480 },
+      { label: '15:00', allowed: 579, blocked: 31, total: 610 },
+      { label: '16:00', allowed: 682, blocked: 38, total: 720 },
+      { label: '17:00', allowed: 651, blocked: 39, total: 690 },
+      { label: '18:00', allowed: 550, blocked: 30, total: 580 },
+      { label: '19:00', allowed: 402, blocked: 28, total: 430 },
+      { label: '20:00', allowed: 328, blocked: 22, total: 350 },
+    ],
+    sample_totals: { allowed: 4040, blocked: 240, total: 4280 },
+  },
+  threat_severity: {
+    total_alerts: 200,
+    items: [
+      { key: 'critical', label: 'Critical', count: 8, pct: 4, color: '#ef4444' },
+      { key: 'high', label: 'High', count: 27, pct: 13.5, color: '#f97316' },
+      { key: 'medium', label: 'Medium', count: 61, pct: 30.5, color: '#fbbf24' },
+      { key: 'low', label: 'Low', count: 104, pct: 52, color: '#38bdf8' },
+    ],
+  },
+  recent_activity: [
+    { id: 'DEMO-EVT-001', time: '20:41:08', user: 'alice_admin', source_ip: '192.0.2.24', resource: 'Admin Control Plane', action: 'GET /api/protected/admin/cluster-health', decision: 'ALLOW', trust_score: 98.2 },
+    { id: 'DEMO-EVT-002', time: '20:39:52', user: 'bob_finance', source_ip: '198.51.100.42', resource: 'Finance Accounts', action: 'GET /api/protected/finance/accounts', decision: 'ALLOW', trust_score: 91.6 },
+    { id: 'DEMO-EVT-003', time: '20:37:14', user: 'dave_dev', source_ip: '203.0.113.17', resource: 'Finance Database', action: 'TCP connection attempt :5432', decision: 'DENY', trust_score: 42.8 },
+    { id: 'DEMO-EVT-004', time: '20:34:06', user: 'carol_hr', source_ip: '192.0.2.81', resource: 'HR Payroll', action: 'GET /api/protected/hr/payroll', decision: 'STEP_UP_MFA', trust_score: 68.5 },
+    { id: 'DEMO-EVT-005', time: '20:31:49', user: 'mallory_attacker', source_ip: '203.0.113.91', resource: 'Corporate Network', action: 'Repeated authentication failures', decision: 'QUARANTINE', trust_score: 12.0 },
+    { id: 'DEMO-EVT-006', time: '20:28:33', user: 'bob_finance', source_ip: '198.51.100.42', resource: 'Finance Wire Transfer', action: 'POST /api/protected/finance/transfer', decision: 'STEP_UP_MFA', trust_score: 74.1 },
+    { id: 'DEMO-EVT-007', time: '20:25:17', user: 'alice_admin', source_ip: '192.0.2.24', resource: 'Policy Service', action: 'GET /api/policies', decision: 'ALLOW', trust_score: 96.7 },
+    { id: 'DEMO-EVT-008', time: '20:21:42', user: 'unknown', source_ip: '203.0.113.204', resource: 'Admin Control Plane', action: 'Unauthenticated access attempt', decision: 'DENY', trust_score: 0 },
+  ],
+};
+
+// Tab 1: SOC Overview (Demo Shell)
 function SocOverview({ setActiveTab }) {
-  const { stats, auditLogs, threatAlerts, clearQuarantine, runScenario, scenarioRunning } = useZtna();
-  const [filterDecision, setFilterDecision] = useState('ALL');
-
-  const filteredLogs = auditLogs.filter(log => {
-    if (filterDecision === 'ALL') return true;
-    return log.decision === filterDecision;
-  });
-
-  const getDecisionBadge = (decision) => {
+  const { kpis, trust_score_history, traffic_history, threat_severity, recent_activity } = SOC_OVERVIEW_DEMO_DATA;
+  const renderDecisionBadge = (decision) => {
     switch (decision) {
       case 'ALLOW':
-        return <span className="badge badge-allow"><CheckCircle2 size={11} /> Allow</span>;
+        return <span className="badge badge-allow"><CheckCircle2 size={11} /> ALLOW</span>;
       case 'DENY':
-        return <span className="badge badge-deny"><XCircle size={11} /> Deny</span>;
+        return <span className="badge badge-deny"><XCircle size={11} /> DENY</span>;
       case 'STEP_UP_MFA':
-        return <span className="badge badge-stepup"><Clock size={11} /> Step-Up</span>;
+        return <span className="badge badge-stepup"><Clock size={11} /> STEP_UP_MFA</span>;
       case 'QUARANTINE':
-        return <span className="badge badge-quarantine"><AlertOctagon size={11} /> Quarantine</span>;
+        return <span className="badge badge-quarantine"><AlertOctagon size={11} /> QUARANTINE</span>;
       default:
         return <span className="badge">{decision}</span>;
     }
   };
+  const kpiCards = [
+    {
+      label: 'Total Requests',
+      value: kpis.total_requests.toLocaleString(),
+      subtext: `${kpis.time_window} · Illustrative`,
+      icon: Activity,
+      accent: 'orange',
+    },
+    {
+      label: 'Allowed Requests',
+      value: kpis.allowed_requests.toLocaleString(),
+      subtext: `${kpis.request_allow_rate_percent}% allow rate (demo)`,
+      icon: CheckCircle2,
+      accent: 'safe',
+    },
+    {
+      label: 'Blocked Requests',
+      value: kpis.blocked_requests.toLocaleString(),
+      subtext: `${kpis.request_block_rate_percent}% block rate (demo)`,
+      icon: ShieldAlert,
+      accent: 'danger',
+    },
+    {
+      label: 'Active Sessions',
+      value: kpis.active_sessions.toLocaleString(),
+      subtext: 'Verified sessions (demo)',
+      icon: Users,
+      accent: 'orange',
+    },
+    {
+      label: 'Avg Trust Score',
+      value: `${kpis.average_trust_score}`,
+      unit: '/ 100',
+      subtext: 'Illustrative 24h posture',
+      icon: ShieldCheck,
+      accent: 'safe',
+    },
+  ];
 
   return (
-    <div style={{ padding: '20px 24px' }}>
-      <div className="kpi-grid">
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Access Requests</div>
-            <div className="kpi-value">{stats.total_requests}</div>
-            <div className="kpi-subtext">Continuous PDP checks</div>
+    <div className="soc-overview-shell">
+      <header className="soc-overview-header">
+        <div>
+          <div className="soc-overview-title-row">
+            <h2 className="soc-overview-title">SOC Security Overview</h2>
+            <span className="soc-demo-badge">
+              <ShieldCheck size={13} />
+              DEMO ENVIRONMENT
+            </span>
           </div>
-          <div className="kpi-icon" style={{ background: 'rgba(56, 189, 248, 0.08)', color: '#38bdf8' }}>
-            <Activity size={18} />
-          </div>
+          <p className="soc-overview-subtitle">
+            Illustrative Zero Trust Network Access posture, policy decisions, and traffic snapshot. Static demonstration data only.
+          </p>
         </div>
+      </header>
 
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Security Interventions</div>
-            <div className="kpi-value" style={{ color: stats.blocked_attacks > 0 ? '#fb7185' : '#fff' }}>
-              {stats.blocked_attacks}
+      <section className="soc-overview-kpis" aria-label="Key Performance Indicators">
+        {kpiCards.map((card) => {
+          const IconComponent = card.icon;
+          return (
+            <div key={card.label} className={`soc-bento-card soc-kpi-card soc-kpi-${card.accent}`}>
+              <div className="soc-kpi-top">
+                <span className="soc-kpi-label">{card.label}</span>
+                <span className={`soc-kpi-icon soc-kpi-icon-${card.accent}`}>
+                  <IconComponent size={16} />
+                </span>
+              </div>
+              <div className="soc-kpi-value">
+                {card.value}
+                {card.unit && <span className="soc-kpi-unit"> {card.unit}</span>}
+              </div>
+              <div className="soc-kpi-subtext">{card.subtext}</div>
             </div>
-            <div className="kpi-subtext">Blocked breaches & Step-Up</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(244, 63, 94, 0.08)', color: '#fb7185' }}>
-            <ShieldAlert size={18} />
-          </div>
-        </div>
+          );
+        })}
+      </section>
 
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Avg Dynamic Trust</div>
-            <div className="kpi-value" style={{ color: stats.avg_trust_score >= 80 ? '#34d399' : stats.avg_trust_score >= 60 ? '#fbbf24' : '#fb7185' }}>
-              {stats.avg_trust_score} <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>/ 100</span>
-            </div>
-            <div className="kpi-subtext">Decays over risk & idle time</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(59, 130, 246, 0.08)', color: '#3b82f6' }}>
-            <ShieldCheck size={18} />
-          </div>
-        </div>
-
-        <div className="glass-card kpi-card">
-          <div>
-            <div className="kpi-label">Active Micro-Perimeters</div>
-            <div className="kpi-value">5 <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)', fontWeight: 400 }}>Zones</span></div>
-            <div className="kpi-subtext">Isolated security boundaries</div>
-          </div>
-          <div className="kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.08)', color: '#10b981' }}>
-            <Cpu size={18} />
-          </div>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1.9fr 1.1fr', gap: '18px' }}>
-        <div className="glass-card" style={{ padding: '18px 20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+      <section className="soc-overview-analytics" aria-label="Traffic and Trust Analytics">
+        <div className="soc-bento-card">
+          <div className="soc-chart-header">
             <div>
-              <h3 style={{ fontSize: '0.94rem', fontWeight: 600, color: '#fff' }}>Continuous Decision Audit Trail</h3>
-              <p style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>Policy decision engine evaluations across Identity, Device Posture, and Threat Context</p>
+              <h3 className="soc-chart-title">Trust Score Trend</h3>
+              <p className="soc-chart-subtitle">Illustrative 12-hour sample (demo) · Hover points for values</p>
             </div>
-            
-            <div className="filter-tabs">
-              {[
-                { id: 'ALL', label: 'All' },
-                { id: 'ALLOW', label: 'Allowed' },
-                { id: 'STEP_UP_MFA', label: 'Step-Up' },
-                { id: 'DENY', label: 'Denied' },
-                { id: 'QUARANTINE', label: 'Quarantined' }
-              ].map(f => (
-                <button
-                  key={f.id}
-                  onClick={() => setFilterDecision(f.id)}
-                  className={`filter-tab-btn ${filterDecision === f.id ? 'active' : ''}`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="soc-chart-legend">
+              <span className="soc-legend-item">
+                <span className="soc-legend-dot" style={{ background: '#fb923c' }} />
+                Avg Trust
+              </span>
             </div>
           </div>
+          {(() => {
+            const w = 520;
+            const h = 170;
+            const padL = 34;
+            const padR = 14;
+            const padT = 14;
+            const padB = 26;
+            const minY = 75;
+            const maxY = 100;
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const pts = trust_score_history.map((d, i) => {
+              const x = padL + (i / (trust_score_history.length - 1)) * plotW;
+              const y = padT + ((maxY - d.score) / (maxY - minY)) * plotH;
+              return { ...d, x, y };
+            });
+            const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+            const areaPath = `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+            return (
+              <svg viewBox={`0 0 ${w} ${h}`} className="soc-chart-svg" role="img" aria-label="Trust score trend demo chart">
+                <defs>
+                  <linearGradient id="socTrustGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#f97316" stopOpacity="0.32" />
+                    <stop offset="100%" stopColor="#f97316" stopOpacity="0.02" />
+                  </linearGradient>
+                </defs>
+                {[75, 85, 95, 100].map((tick) => {
+                  const ty = padT + ((maxY - tick) / (maxY - minY)) * plotH;
+                  return (
+                    <g key={tick}>
+                      <line x1={padL} y1={ty} x2={w - padR} y2={ty} stroke="rgba(255,255,255,0.07)" strokeDasharray="3 3" />
+                      <text x={padL - 6} y={ty + 3} textAnchor="end" fill="#64748b" fontSize="10" fontFamily="JetBrains Mono, monospace">
+                        {tick}
+                      </text>
+                    </g>
+                  );
+                })}
+                <path d={areaPath} fill="url(#socTrustGrad)" />
+                <path d={linePath} fill="none" stroke="#f97316" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                {pts.map((p, i) => (
+                  <g key={p.label}>
+                    <circle cx={p.x} cy={p.y} r="4" fill="#fb923c" stroke="#0f1420" strokeWidth="1.5">
+                      <title>{`${p.label} — Trust Score: ${p.score} / 100 (demo)`}</title>
+                    </circle>
+                    {i % 2 === 0 && (
+                      <text x={p.x} y={h - 6} textAnchor="middle" fill="#64748b" fontSize="10" fontFamily="JetBrains Mono, monospace">
+                        {p.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+              </svg>
+            );
+          })()}
+        </div>
 
-          <div style={{ overflowX: 'auto', maxHeight: '420px', overflowY: 'auto' }}>
-            <table className="ztna-table">
+        <div className="soc-bento-card">
+          <div className="soc-chart-header">
+            <div>
+              <h3 className="soc-chart-title">Allowed vs Blocked Traffic</h3>
+              <p className="soc-chart-subtitle">
+                {traffic_history.time_window} · Sample total: {traffic_history.sample_totals.total.toLocaleString()}
+              </p>
+            </div>
+            <div className="soc-chart-legend">
+              <span className="soc-legend-item">
+                <span className="soc-legend-dot" style={{ background: '#34d399' }} />
+                Allowed ({traffic_history.sample_totals.allowed.toLocaleString()})
+              </span>
+              <span className="soc-legend-item">
+                <span className="soc-legend-dot" style={{ background: '#fb7185' }} />
+                Blocked ({traffic_history.sample_totals.blocked.toLocaleString()})
+              </span>
+            </div>
+          </div>
+          {(() => {
+            const maxTotal = Math.max(...traffic_history.buckets.map((b) => b.total));
+            return (
+              <div className="soc-traffic-bars" role="img" aria-label="Allowed versus blocked traffic 8-hour demo chart">
+                {traffic_history.buckets.map((b) => {
+                  const totalPct = (b.total / maxTotal) * 100;
+                  const blockedPct = (b.blocked / b.total) * 100;
+                  const allowedPct = 100 - blockedPct;
+                  return (
+                    <div
+                      key={b.label}
+                      className="soc-traffic-col"
+                      title={`${b.label} — Allowed: ${b.allowed}, Blocked: ${b.blocked}, Total: ${b.total} (demo)`}
+                    >
+                      <div className="soc-traffic-stack" style={{ height: `${Math.max(12, totalPct)}%` }}>
+                        <div className="soc-bar-blocked" style={{ height: `${blockedPct}%` }} />
+                        <div className="soc-bar-allowed" style={{ height: `${allowedPct}%` }} />
+                      </div>
+                      <span className="soc-traffic-label">{b.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      </section>
+
+      <section className="soc-overview-bottom" aria-label="Threat Summary and Recent Activity">
+        <div className="soc-bento-card">
+          <div className="soc-chart-header" style={{ marginBottom: '6px' }}>
+            <div>
+              <h3 className="soc-chart-title">Threat Severity Distribution</h3>
+              <p className="soc-chart-subtitle">
+                {threat_severity.total_alerts} total demo alerts · Illustrative breakdown
+              </p>
+            </div>
+          </div>
+          <div className="soc-severity-list">
+            {threat_severity.items.map((item) => (
+              <div key={item.key} className="soc-severity-row">
+                <div className="soc-severity-meta">
+                  <span className="soc-severity-name">
+                    <span className="soc-legend-dot" style={{ background: item.color }} />
+                    {item.label}
+                  </span>
+                  <span className="soc-severity-counts">
+                    {item.count} ({item.pct}%)
+                  </span>
+                </div>
+                <div className="soc-severity-track">
+                  <div
+                    className="soc-severity-fill"
+                    style={{ width: `${item.pct}%`, background: item.color }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="soc-bento-card">
+          <div className="soc-chart-header" style={{ marginBottom: '4px' }}>
+            <div>
+              <h3 className="soc-chart-title">Recent Security Activity</h3>
+              <p className="soc-chart-subtitle">
+                Illustrative policy decisions (sample RFC 5737 documentation IPs · demo only)
+              </p>
+            </div>
+          </div>
+          <div className="soc-table-wrap">
+            <table className="soc-activity-table">
               <thead>
                 <tr>
-                  <th>Timestamp</th>
-                  <th>Identity & Zone</th>
-                  <th>Resource Target</th>
+                  <th>Time</th>
+                  <th>User</th>
+                  <th>Source IP</th>
+                  <th>Resource / Action</th>
                   <th>Decision</th>
                   <th>Trust</th>
-                  <th>Rationale</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
-                      No audit events recorded under this filter
+                {recent_activity.map((evt) => (
+                  <tr key={evt.id}>
+                    <td className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                      {evt.time}
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{evt.user}</td>
+                    <td className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      {evt.source_ip}
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{evt.resource}</div>
+                      <div className="font-mono" style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+                        {evt.action}
+                      </div>
+                    </td>
+                    <td>{renderDecisionBadge(evt.decision)}</td>
+                    <td
+                      className="font-mono"
+                      style={{
+                        fontWeight: 600,
+                        fontSize: '0.76rem',
+                        color: evt.trust_score >= 80 ? '#34d399' : evt.trust_score >= 60 ? '#fbbf24' : '#fb7185',
+                      }}
+                    >
+                      {evt.trust_score}
                     </td>
                   </tr>
-                ) : (
-                  filteredLogs.map(log => (
-                    <tr key={log.id}>
-                      <td className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--text-dim)' }}>
-                        {log.time_str || new Date(log.timestamp * 1000).toLocaleTimeString()}
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600, color: '#fff' }}>{log.username}</div>
-                        <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>{log.role} • {log.source_ip}</div>
-                      </td>
-                      <td className="font-mono" style={{ fontSize: '0.74rem', color: 'var(--text-cyan)' }}>
-                        {log.resource}
-                      </td>
-                      <td>{getDecisionBadge(log.decision)}</td>
-                      <td>
-                        <span style={{
-                          fontWeight: 700,
-                          fontSize: '0.78rem',
-                          color: log.trust_score >= 80 ? '#34d399' : log.trust_score >= 60 ? '#fbbf24' : '#fb7185'
-                        }}>
-                          {log.trust_score}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: '0.74rem', maxWidth: '240px', lineHeight: '1.3' }}>
-                        {log.reason}
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
         </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div className="glass-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <TerminalIcon size={15} color="var(--accent-cyan)" />
-                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>Quick Scenario Validation</h4>
-              </div>
-              <button 
-                onClick={() => setActiveTab('simulator')}
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-cyan)', fontSize: '0.72rem', cursor: 'pointer', fontWeight: 500 }}
-              >
-                Full Console →
-              </button>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => runScenario('impossible_travel')}
-                disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
-              >
-                <Globe size={13} color="#38bdf8" />
-                <span>Impossible Travel</span>
-              </button>
-              <button 
-                className="btn-secondary" 
-                onClick={() => runScenario('trust_decay')}
-                disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
-              >
-                <Clock size={13} color="#fbbf24" />
-                <span>Session Decay</span>
-              </button>
-              <button 
-                className="btn-secondary" 
-                onClick={() => runScenario('lateral_attack')}
-                disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
-              >
-                <Network size={13} color="#f43f5e" />
-                <span>Lateral Breach</span>
-              </button>
-              <button 
-                className="btn-secondary" 
-                onClick={() => runScenario('posture_degrade')}
-                disabled={scenarioRunning}
-                style={{ fontSize: '0.74rem', padding: '8px 10px', justifyContent: 'flex-start' }}
-              >
-                <Laptop size={13} color="#fb7185" />
-                <span>Posture Drop</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="glass-card" style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertOctagon size={15} color="var(--accent-crimson)" />
-                <h4 style={{ fontSize: '0.86rem', fontWeight: 600, color: '#fff' }}>SIEM Threat Telemetry</h4>
-              </div>
-              <span className="badge badge-deny" style={{ fontSize: '0.64rem' }}>{threatAlerts.length} Active</span>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '310px', overflowY: 'auto' }}>
-              {threatAlerts.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-dim)', fontSize: '0.78rem' }}>
-                  <Check size={20} color="#10b981" style={{ margin: '0 auto 8px', display: 'block' }} />
-                  Zero active threats detected. Micro-perimeters secure.
-                </div>
-              ) : (
-                threatAlerts.map(alert => (
-                  <div key={alert.id} style={{
-                    padding: '10px 12px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'rgba(244, 63, 94, 0.05)',
-                    border: '1px solid rgba(244, 63, 94, 0.2)'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#fb7185' }}>
-                        {alert.threat_type}
-                      </span>
-                      <span className="badge badge-deny" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>
-                        {alert.severity}
-                      </span>
-                    </div>
-                    <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '6px', lineHeight: 1.35 }}>
-                      {alert.description}
-                    </p>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span className="font-mono" style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>
-                        Source: {alert.source_ip}
-                      </span>
-                      <button 
-                        onClick={() => clearQuarantine(alert.source_ip)}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: 'var(--text-cyan)',
-                          fontSize: '0.7rem',
-                          cursor: 'pointer',
-                          fontWeight: 500
-                        }}
-                      >
-                        Dismiss / Lift
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }
@@ -818,7 +911,7 @@ function TopologyMap() {
                 ZTNA Policy Enforcement Point (PEP) Gateway Broker
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                Intercepts all East-West & North-South inter-zone packets • Requires cryptographically signed ZTNA token
+                Intercepts all East-West & North-South inter-zone packets â€¢ Requires cryptographically signed ZTNA token
               </div>
             </div>
           </div>
@@ -923,7 +1016,7 @@ function TopologyMap() {
               <thead>
                 <tr>
                   <th>Timestamp</th>
-                  <th>Source → Target Zone</th>
+                  <th>Source â†’ Target Zone</th>
                   <th>Target Port</th>
                   <th>Gateway Action</th>
                   <th>Enforcement Rationale</th>
@@ -1229,7 +1322,7 @@ function SimulatorConsole() {
     {
       id: 'lateral_attack',
       title: '3. Lateral Movement Breach Attempt',
-      subtitle: 'Compromised Workstation → Finance Core',
+      subtitle: 'Compromised Workstation â†’ Finance Core',
       icon: Network,
       color: '#ef4444',
       description: 'An attacker gains a foothold on a corporate workstation (10.0.2.199) and attempts direct lateral port traversal into the Finance DB (10.0.4.15).',
@@ -1256,7 +1349,7 @@ function SimulatorConsole() {
     {
       id: 'impossible_travel',
       title: '6. Impossible Travel Anomaly',
-      subtitle: 'US → Japan Geo-velocity Violation',
+      subtitle: 'US â†’ Japan Geo-velocity Violation',
       icon: Globe,
       color: '#38bdf8',
       description: 'User logs in from New York, then 2 minutes later an access request originates from Tokyo, Japan (>5,000 km/h).',
@@ -1468,7 +1561,7 @@ function PolicyRulesEditor() {
                     </span>
                   </td>
                   <td>
-                    <span style={{ fontWeight: 800, color: '#34d399' }}>≥ {p.min_trust}</span>
+                    <span style={{ fontWeight: 800, color: '#34d399' }}>â‰¥ {p.min_trust}</span>
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
@@ -1482,10 +1575,10 @@ function PolicyRulesEditor() {
                   <td>
                     <div style={{ display: 'flex', gap: '10px', fontSize: '0.72rem' }}>
                       <span style={{ color: p.require_compliant_device ? '#34d399' : 'var(--text-dim)' }}>
-                        {p.require_compliant_device ? '✓ Compliant Device' : 'Any Device'}
+                        {p.require_compliant_device ? 'âœ“ Compliant Device' : 'Any Device'}
                       </span>
                       <span style={{ color: p.require_mfa ? '#fbbf24' : 'var(--text-dim)' }}>
-                        {p.require_mfa ? '✓ MFA Enforced' : 'No MFA'}
+                        {p.require_mfa ? 'âœ“ MFA Enforced' : 'No MFA'}
                       </span>
                     </div>
                   </td>
@@ -1624,7 +1717,7 @@ function SecurityReports() {
             NIST SP 800-207 Zero Trust Security & Performance Audit
           </h3>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Report ID: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{report?.report_id}</span> • Generated: {report?.generated_at}
+            Report ID: <span className="font-mono" style={{ color: 'var(--text-cyan)' }}>{report?.report_id}</span> â€¢ Generated: {report?.generated_at}
           </p>
         </div>
 
@@ -1800,12 +1893,12 @@ function DemoBankApp({ onSwitchView }) {
   const triggerAttack = async (type) => {
     const res = await runScenario(type, username);
     if (type === 'impossible_travel') {
-      alert(`⚠️ ZTNA ANOMALY DETECTED!\n\nGeo-velocity impossible travel anomaly recorded for ${username} (US to Japan in 2 minutes).\nTrust score dropped to ${res?.trust_score_impact || '36/100'}.\nSession status changed to STEP_UP_REQUIRED.\nAll critical actions (wire transfers) are now restricted.`);
+      alert(`âš ï¸ ZTNA ANOMALY DETECTED!\n\nGeo-velocity impossible travel anomaly recorded for ${username} (US to Japan in 2 minutes).\nTrust score dropped to ${res?.trust_score_impact || '36/100'}.\nSession status changed to STEP_UP_REQUIRED.\nAll critical actions (wire transfers) are now restricted.`);
     } else if (type === 'posture_degrade') {
       setSessionReason("Device health dropped below corporate baseline: Antivirus service disabled & rootkit signature detected.");
       setSessionTerminated(true);
     } else if (type === 'lateral_attack') {
-      alert("⚠️ LATERAL BREACH INTERCEPTED!\n\nMicro-segmentation gateway dropped unauthorized direct TCP connection attempt to core Finance database (Port 5432).");
+      alert("âš ï¸ LATERAL BREACH INTERCEPTED!\n\nMicro-segmentation gateway dropped unauthorized direct TCP connection attempt to core Finance database (Port 5432).");
     }
   };
 

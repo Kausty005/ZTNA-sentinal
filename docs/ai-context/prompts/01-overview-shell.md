@@ -1,0 +1,3 @@
+# Prompt 01 — Overview shell and header
+
+On the current feature branch, update only the existing SOC Overview page. First use the entrypoint findings from Prompt 00; do not assume a particular React file is active. Create a clean responsive overview layout with a heading, short SOC status description, visible `DEMO ENVIRONMENT` label and well-spaced bento-grid regions for KPIs, analytics, threat summary and recent activity. Preserve the existing sidebar, navigation, theme toggle and all other pages. Follow the Kaustubh Warm Light / Obsidian Dark visual language using existing theme tokens; do not replace the global stylesheet. Do not add APIs, backend changes or new dependencies. Keep the other overview regions as restrained placeholders for the next steps.

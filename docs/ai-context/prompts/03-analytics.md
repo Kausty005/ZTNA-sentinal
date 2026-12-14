@@ -1,0 +1,3 @@
+# Prompt 03 — Trust and traffic charts
+
+Add two charts to the SOC Overview using the fixed arrays in `SOC_OVERVIEW_DEMO_DATA.json`: the historical-looking trust-score trend and the allowed-versus-blocked traffic sample. Clearly label the trust series and the traffic chart's selected 8-hour demo window; do not imply these are live or backend-derived. Reuse an existing chart library if one is already installed; otherwise use a lightweight SVG/CSS implementation rather than adding a dependency without approval. Include readable axes, legends and useful hover values. Preserve responsive layout and both themes. Do not modify APIs, WebSockets, backend code or other dashboard pages.
